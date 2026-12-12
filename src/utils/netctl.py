@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import ipaddress
 import json
 import logging
@@ -94,6 +95,7 @@ from utils.captive_portal import (
     ensure_dnsmasq_conf,
     wait_until_reachable,
 )
+from utils.captive_portal import read_mode as read_portal_mode
 from utils.cardmove import confirm_binding, wifi_reconfirm_required
 from utils.wifi_setup import (
     CAPTIVE_JOIN_MESSAGE,
@@ -102,7 +104,6 @@ from utils.wifi_setup import (
     parse_iw_link,
     parse_nmcli_wifi,
     probe_sign_in_page,
-    wifi_connect_argv,
 )
 from utils.wifi_setup import parse_iw_scan as _parse_iw_scan
 
@@ -138,11 +139,56 @@ AP_CHANNELS = (6, 11)
 # finished starting; one shot against that interface never comes up.
 RADIO_WAIT_S = 20.0
 AP_ATTEMPTS = 3
+# Bringing the hotspot back after a failed join (Jacques, 2026-11-17, Pi 4 on
+# 50c7151: "the device forgets its own hotspot"). Three tries two seconds
+# apart gave a radio that had just been a station six seconds to let go, and
+# every hostapd that died on a busy radio was restarted by systemd and counted
+# against the unit's start limit (8 in 10 minutes), after which no start was
+# allowed for ten minutes. The restore now keeps trying for AP_RESTORE_S,
+# clears systemd's count before every start, and cycles the link between
+# tries. AP_RESTORE_MAX_TRIES bounds it whatever the clock does.
+AP_RESTORE_S = 45.0
+AP_RESTORE_PAUSE_S = 3.0
+AP_RESTORE_MAX_TRIES = 12
+# hostapd on brcmfmac can take several seconds to reach ENABLED on a radio
+# that was a station a moment ago.
+HOSTAPD_WAIT_S = 10.0
+HOSTAPD_POLL_S = 0.25
 AP_SUBNET = "192.168.4.1/24"
 AP_ADDRESS = "192.168.4.1"
 AP_NETWORK = "192.168.4.0/24"
 DEFAULT_WIFI_IFACE = "wlan0"
+# Issue #163: join_network and retry_saved_station both drive wlan0.
+# Exclusive flock; join waits, retry skips. Created by setup.sh tmpfiles.
+WIFI_LOCK_PATH = Path("/run/wqm1/wifi.lock")
+WIFI_LOCK_MODE = 0o644
 JOIN_TIMEOUT_S = 40
+# Getting onto the router — scan, association and an address — has ONE
+# budget (Jacques, 2026-11-15: "either connected or the hotspot returns
+# within ~60 s with the plain-language reason"). Before this, the three
+# connect attempts, the scan waits and the address wait could add up to about
+# four minutes with the hotspot down, which read on the phone as "it never
+# came back". The BlueSignal proof after the unit is on the router keeps its
+# own hold (BLUESIGNAL_HOLD_S, spec D5).
+JOIN_BUDGET_S = 55.0
+# A connect that NetworkManager reported as done late in the budget still gets
+# this long to show its address.
+ADDRESS_GRACE_S = 10.0
+# Not worth starting another connect attempt with less than this left.
+MIN_ATTEMPT_S = 8.0
+# A radio that can join 5 GHz (Pi 3B+, 4, 5) lets wpa_supplicant pick either
+# side of a dual-band name. When that first try cannot get on, the same name
+# is tried once more locked to 2.4 GHz (Jacques, 2026-11-17: a Pi 4 on a
+# Spectrum router never associated). The first try is capped so the second
+# fits inside JOIN_BUDGET_S.
+FIRST_BAND_ATTEMPT_S = 25.0
+# The 2.4 GHz retry runs on these failures. A network that is not in the scan
+# at all has its own path (rescan, then a hidden probe); a profile NetworkManager
+# refused is the answer.
+_BAND_RETRY_KINDS = frozenset({None, "wrong_password"})
+# The stage `_connect` reports when NetworkManager would not create the join
+# profile. Nothing was brought up, so the join fails at once.
+PROFILE_REFUSED = "profile"
 # Whole join, including association, DHCP, and a gateway or DNS probe.
 # nmcli's own activation timeout is JOIN_TIMEOUT_S and sits inside this budget.
 ADDRESS_WAIT_S = 55.0
@@ -154,8 +200,11 @@ TRY_PROFILE_PREFIX = "bs-try-"
 OLD_PROFILE_PREFIX = "bs-old-"
 # Success means BlueSignal answered over HTTPS through this network. A router
 # that asks the owner to approve new devices (Eero, Firewalla) is approved in
-# this window without anyone redoing the join (spec D5).
-BLUESIGNAL_HOLD_S = 180.0
+# this window without anyone redoing the join (spec D5). One minute, not
+# three: the hotspot is down for all of it (Jacques, 2026-11-23: "Shorten
+# it"). A slower approval fails as no_bluesignal, whose page sentence says to
+# approve the unit in the router app and tap Connect again.
+BLUESIGNAL_HOLD_S = 60.0
 BLUESIGNAL_POLL_S = 10.0
 HTTPS_TIMEOUT_S = 8.0
 # The HTTP Date header is unauthenticated. It may move a stuck clock forward
@@ -238,6 +287,11 @@ def _run(argv: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
             timeout=timeout,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        # str() of the exception carries the whole argv, which for
+        # `nmcli connection add` holds the password. The first three words
+        # say what timed out.
+        return 124, "", f"{' '.join(argv[:3])} timed out after {timeout:.0f} s"
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "", str(e)
     return out.returncode, out.stdout.strip(), out.stderr.strip()
@@ -296,6 +350,9 @@ def prepare_wifi_radio(iface: str = DEFAULT_WIFI_IFACE) -> None:
     # exists. start_ap turns it off again once hostapd is beaconing.
     _run(["iw", "dev", iface, "set", "power_save", "off"])
     _nmcli("device", "set", iface, "managed", "yes")
+    from utils.wifi_radio import detect_station_bands
+
+    detect_station_bands(run=_run)
 
 
 _USABLE_STATES = frozenset(
@@ -526,13 +583,39 @@ def ensure_ap_units() -> dict[str, Any]:
     return {"ok": True, "reloaded": changed}
 
 
-def _wait_hostapd() -> bool:
-    for attempt in range(25):
+def _wait_hostapd(wait_s: float = HOSTAPD_WAIT_S) -> bool:
+    deadline = time.monotonic() + wait_s
+    while True:
         if hostapd_state() == "ENABLED":
             return True
-        if attempt < 24:
-            time.sleep(0.2)
-    return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(HOSTAPD_POLL_S)
+
+
+def _reset_ap_units() -> None:
+    """Clear systemd's failed state and start-limit count for both AP units.
+
+    hostapd runs with Restart=on-failure, so one that dies on a radio still
+    held by wpa_supplicant is restarted and each restart counts against
+    StartLimitBurst. Once the count is spent systemd refuses every start for
+    the rest of the interval, which is how the hotspot stayed down. The cap
+    still stops a crash loop between our own starts.
+    """
+    _systemctl("reset-failed", HOSTAPD_UNIT, DNSMASQ_UNIT)
+
+
+def _settle_radio(iface: str) -> None:
+    """Between hotspot tries: stop both units and take the link down.
+
+    ``start_ap`` brings the link back up after NetworkManager has let go of
+    it. Cycling the link resets a brcmfmac interface left mid-scan or
+    mid-association by the station attempt.
+    """
+    _systemctl("stop", DNSMASQ_UNIT)
+    _systemctl("stop", HOSTAPD_UNIT)
+    _reset_ap_units()
+    _run(["ip", "link", "set", iface, "down"])
 
 
 def _release_ap_iface(iface: str) -> None:
@@ -545,7 +628,11 @@ def _release_ap_iface(iface: str) -> None:
 
 
 def start_ap(
-    ssid: str, passphrase: str | None = None, iface: str = DEFAULT_WIFI_IFACE
+    ssid: str,
+    passphrase: str | None = None,
+    iface: str = DEFAULT_WIFI_IFACE,
+    *,
+    scan: bool = True,
 ) -> dict[str, Any]:
     """Raise the setup hotspot with hostapd on 192.168.4.1/24.
 
@@ -558,6 +645,10 @@ def start_ap(
     and dnsmasq serves DHCP and the captive DNS. A leftover
     ``wqm1-setup-ap`` NM profile is deleted so a later ``managed yes``
     cannot raise the shared-mode AP that advertises WPA-PSK-SHA256.
+
+    ``scan=False`` skips the station scan that fills the page's network list.
+    A retry passes it: the list from the first try is still there, and a scan
+    in progress is one more thing holding the radio.
     """
     if not _SSID_RE.match(ssid or ""):
         return {"ok": False, "error": "invalid ssid"}
@@ -569,7 +660,7 @@ def start_ap(
     else:
         passphrase = None
     if netsim.is_virtual():
-        if not netsim.ap_active():
+        if not netsim.ap_active() and scan:
             _cache_scan_before_ap(iface)
         result = netsim.start_ap(ssid, passphrase)
         if result.get("ok"):
@@ -581,7 +672,8 @@ def start_ap(
     installed = ensure_ap_units()
     if not installed.get("ok"):
         return {"ok": False, "error": str(installed.get("error") or "ap units")}
-    _cache_scan_before_ap(iface)
+    if scan:
+        _cache_scan_before_ap(iface)
     # Best-effort. An unmanaged or idle interface has nothing to disconnect.
     _nmcli("device", "disconnect", iface)
     _nmcli("connection", "delete", AP_CONNECTION_NAME)
@@ -608,6 +700,7 @@ def start_ap(
     if rc != 0:
         _set_managed(iface, True)
         return {"ok": False, "error": err or out or f"ip addr rc {rc}"}
+    _reset_ap_units()
     rc, out, err = _systemctl("start", HOSTAPD_UNIT)
     if rc != 0 or not _wait_hostapd():
         reason = _nm_error(rc, out, err) if rc != 0 else "hostapd did not reach ENABLED"
@@ -826,7 +919,13 @@ def _classify_connect_error(text: str) -> str | None:
     low = (text or "").lower()
     if "secret" in low or "wrong password" in low or "invalid password" in low:
         return "wrong_password"
-    if "no network with ssid" in low or "ssid not found" in low:
+    if (
+        "no network with ssid" in low
+        or "ssid not found" in low
+        # `nmcli connection up` words it these ways (NetworkManager 1.52).
+        or "network could not be found" in low
+        or "no compatible access point" in low
+    ):
         return "not_found"
     return None
 
@@ -1280,17 +1379,78 @@ def _restore_ap(
     ap_passphrase: str | None,
     iface: str,
     sleep: Any,
+    clock: Any = time.monotonic,
+    *,
+    secrets_to_hide: tuple[str | None, ...] = (),
 ) -> bool:
-    """Bring the setup hotspot back. ``start_ap`` arms the portal."""
+    """Bring the setup hotspot back. ``start_ap`` arms the portal.
+
+    At least ``AP_ATTEMPTS`` tries, and then more until ``AP_RESTORE_S`` has
+    passed since the first, never more than ``AP_RESTORE_MAX_TRIES``. Between
+    tries the units are stopped, their start-limit count is cleared and the
+    link is cycled (``_settle_radio``). Only the first try scans. When every
+    try fails, hostapd's and NetworkManager's last journal lines go onto the
+    card as ``wqm1-apfail.txt`` with ``secrets_to_hide`` removed, so the
+    reason can be read on a laptop.
+    """
     if not (had_ap and ap_ssid):
         return False
-    restored = False
-    for attempt in range(max(1, AP_ATTEMPTS)):
-        restored = bool(start_ap(ap_ssid, ap_passphrase, iface).get("ok"))
-        if restored or attempt + 1 >= AP_ATTEMPTS:
+    started = clock()
+    last: dict[str, Any] = {}
+    for attempt in range(max(1, AP_RESTORE_MAX_TRIES)):
+        last = start_ap(ap_ssid, ap_passphrase, iface, scan=attempt == 0)
+        if last.get("ok"):
+            if attempt:
+                logger.info("Setup hotspot back on try %d", attempt + 1)
+            return True
+        tries = attempt + 1
+        if tries >= max(1, AP_ATTEMPTS) and clock() - started >= AP_RESTORE_S:
             break
-        sleep(2)
-    return restored
+        if tries >= AP_RESTORE_MAX_TRIES:
+            break
+        logger.warning("Setup hotspot try %d failed: %s", tries, last.get("error"))
+        _settle_radio(iface)
+        sleep(2 if tries < AP_ATTEMPTS else AP_RESTORE_PAUSE_S)
+    logger.error("Setup hotspot did not come back: %s", last.get("error"))
+    # _settle_radio took the link down before the last try, and a try that
+    # failed before `ip link set up` leaves it there. NetworkManager gets it
+    # back, so a saved network can still be joined while the guard waits.
+    _run(["ip", "link", "set", iface, "up"])
+    _set_managed(iface, True)
+    _record_ap_failure(str(last.get("error") or "unknown"), secrets_to_hide)
+    return False
+
+
+def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ()) -> None:
+    """Write why the hotspot is down onto the boot partition. Never raises."""
+    try:
+        from diagnostics.ap_fail import known_passphrases, publish_clue, strip_passphrases
+
+        text = (
+            f"setup hotspot did not come back: {' '.join(error.split())}\n"
+            f"--- {HOSTAPD_UNIT}\n{_journal_for_clue(HOSTAPD_UNIT, 25)}"
+            f"--- NetworkManager.service\n{_journal_for_clue('NetworkManager.service', 25)}"
+        )
+        hide = [s for s in secrets_to_hide if s] + known_passphrases()
+        for secret in hide:
+            text = _redact_secret_lines(text, secret)
+        if not publish_clue(strip_passphrases(text, hide)):
+            logger.warning("Could not write wqm1-apfail.txt")
+    except Exception:  # noqa: BLE001 - the clue never decides the hotspot
+        logger.exception("Could not record why the hotspot is down")
+
+
+def _journal_for_clue(unit: str, lines: int) -> str:
+    from diagnostics.ap_fail import journal_tail
+
+    return journal_tail(unit, lines)
+
+
+def _redact_secret_lines(text: str, secret: str) -> str:
+    """``text`` with ``secret`` replaced, line by line (keeps the newlines)."""
+    if not secret or len(secret) < 4:
+        return text
+    return text.replace(secret, "[redacted]")
 
 
 def _visible_ssids(iface: str) -> set[str]:
@@ -1332,6 +1492,86 @@ def wait_for_ssid(
         sleep(SCAN_POLL_S)
 
 
+def try_profile_argv(
+    name: str,
+    ssid: str,
+    password: str | None,
+    iface: str,
+    *,
+    hidden: bool = False,
+    lock_2g4: bool = False,
+) -> list[str]:
+    """``nmcli connection add`` for the ONE profile a join activates.
+
+    Complete before it is brought up: the SSID, the security and password, and
+    on a 2.4 GHz-only radio the band lock (``802-11-wireless.band bg``), so
+    wpa_supplicant associates with the 2.4 GHz side of a dual-band name.
+
+    Why not ``nmcli device wifi connect … name <n>`` on a pre-made profile
+    (what #181 did): nmcli reuses a same-named profile only when it already
+    fits the access point (``nm_access_point_connection_valid``). A bare
+    profile with no security never fits a WPA2 router, so nmcli built a second
+    profile with the same name, the password and no band lock. The lock never
+    reached the profile that associated, and the rename after a good join
+    could pick either of the two (nmcli 1.52 ``src/nmcli/devices.c``,
+    ``do_device_wifi_connect``).
+
+    WPA-PSK covers WPA2 and WPA2/WPA3 transition networks. WPA3-only,
+    enterprise and WEP are refused before a join starts (``block_code``).
+    The password is one argv element; nothing logs this argv.
+
+    ``lock_2g4`` adds the 2.4 GHz lock on any radio: the second try a
+    dual-band radio makes when the first could not get on.
+    """
+    from utils.wifi_radio import station_nm_settings
+
+    argv = [
+        "connection",
+        "add",
+        "type",
+        "wifi",
+        "con-name",
+        name,
+        "ifname",
+        iface,
+        "ssid",
+        ssid,
+        *station_nm_settings(frozenset({"2.4"}) if lock_2g4 else None),
+    ]
+    if hidden:
+        argv.extend(["802-11-wireless.hidden", "yes"])
+    if password:
+        argv.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password])
+    return argv
+
+
+def _radio_allows_5ghz() -> bool:
+    try:
+        from utils.wifi_radio import allows_5ghz
+
+        return allows_5ghz()
+    except Exception:  # noqa: BLE001 - an unknown radio is treated as 2.4 GHz only
+        logger.exception("Could not read the radio's bands")
+        return False
+
+
+def _iw_link_ssid(iface: str) -> str | None:
+    """SSID ``iw`` says the radio is associated to, or None."""
+    rc, out, _ = _run(["iw", "dev", iface, "link"], timeout=5)
+    if rc != 0:
+        return None
+    for line in (out or "").splitlines():
+        key, sep, val = line.strip().partition(":")
+        if sep and key.strip() == "SSID":
+            return val.strip() or None
+    return None
+
+
+def _associated_to(ssid: str, iface: str) -> bool:
+    """True when the radio is on ``ssid`` already (an address may still be coming)."""
+    return _iw_link_ssid(iface) == ssid or associated_ssid(iface) == ssid
+
+
 def _connect(
     ssid: str,
     password: str | None,
@@ -1341,8 +1581,9 @@ def _connect(
     *,
     name: str | None = None,
     hidden: bool = False,
+    deadline: float | None = None,
 ) -> tuple[int, str, str]:
-    """Scan, connect, and retry the one failure a slow scan causes.
+    """Scan, connect, and retry the failures a slow scan or a band causes.
 
     1. Wait for the SSID to appear in a fresh scan (a just-released radio
        has an empty list).
@@ -1351,32 +1592,135 @@ def _connect(
     3. Then try it as a hidden network (an active probe for this SSID),
        which does not need the network to be in the list at all.
 
+    A radio that can join 5 GHz makes its first try with no band lock, capped
+    at ``FIRST_BAND_ATTEMPT_S``. If that try fails for any reason but "not
+    found", and the radio is not on the network (an address can still be
+    coming), the same name is tried once more locked to 2.4 GHz, and every
+    later try keeps the lock. A 2.4 GHz-only radio is locked from the start
+    and never makes that extra try.
+
     A ``hidden`` network is never in a scan, so it goes straight to the
-    active probe. ``name`` is the temporary profile name; a failed attempt's
-    profile is deleted before the next one.
+    active probe. Each attempt builds one complete profile under ``name``
+    (``try_profile_argv``) and brings exactly that profile up; a failed
+    attempt's profile is deleted before the next one.
+
+    ``deadline`` (a ``clock()`` value) bounds the whole thing: waits shrink to
+    fit and no attempt starts with less than ``MIN_ATTEMPT_S`` left.
 
     Returns (rc, nmcli text with the password redacted, last stage).
     """
-    base = wifi_connect_argv(ssid, password, iface, name=name)
+    name = name or f"{TRY_PROFILE_PREFIX}{secrets.token_hex(4)}"
+
+    def left(cap: float) -> float:
+        if deadline is None:
+            return cap
+        return max(0.0, min(cap, deadline - clock()))
+
     if hidden:
-        attempts = [("hidden", [*base, "hidden", "yes"])]
+        attempts = [("hidden", True)]
     else:
-        seen = wait_for_ssid(ssid, iface, sleep=sleep, clock=clock)
+        seen = wait_for_ssid(ssid, iface, sleep=sleep, clock=clock, wait_s=left(SCAN_WAIT_S))
         if not seen:
             logger.warning("%s not seen in a scan yet; trying the join anyway", ssid)
-        attempts = [("scan", base), ("rescan", base), ("hidden", [*base, "hidden", "yes"])]
+        attempts = [("scan", False), ("rescan", False), ("hidden", True)]
+    band_retry_left = _radio_allows_5ghz()
+    lock_2g4 = False
     rc, nm_text, stage = 0, "", attempts[0][0]
-    for i, (stage, argv) in enumerate(attempts):
-        if i == 1:
-            wait_for_ssid(ssid, iface, sleep=sleep, clock=clock, wait_s=SCAN_WAIT_S / 2)
-        if i and name:
+    i = 0
+    while i < len(attempts):
+        stage, probe_hidden = attempts[i]
+        if i and left(float(JOIN_TIMEOUT_S)) < MIN_ATTEMPT_S:
+            logger.warning("Join %s: out of time after %d attempt(s)", ssid, i)
+            break
+        if stage == "rescan":
+            wait_for_ssid(ssid, iface, sleep=sleep, clock=clock, wait_s=left(SCAN_WAIT_S / 2))
+        if i:
             _nmcli("connection", "delete", name)
-        rc, out, err = _nmcli(*argv, timeout=float(JOIN_TIMEOUT_S))
+        rc, out, err = _nmcli(
+            *try_profile_argv(name, ssid, password, iface, hidden=probe_hidden, lock_2g4=lock_2g4)
+        )
+        if rc != 0:
+            # A profile NetworkManager refuses (a malformed password, say) is
+            # the answer: there is nothing to bring up.
+            nm_text = _redact_secret(err or out or f"nmcli rc {rc}", password)
+            logger.warning("Join %s: profile not created: %s", ssid, nm_text)
+            return rc, nm_text, PROFILE_REFUSED
+        cap = FIRST_BAND_ATTEMPT_S if band_retry_left else float(JOIN_TIMEOUT_S)
+        rc, out, err = _nmcli(
+            "connection",
+            "up",
+            name,
+            "ifname",
+            iface,
+            timeout=max(1.0, left(cap)),
+        )
         nm_text = _redact_secret(err or out or (f"nmcli rc {rc}" if rc else ""), password)
-        if rc == 0 or _classify_connect_error(nm_text) != "not_found":
+        if rc == 0:
+            return rc, nm_text, stage
+        kind = _classify_connect_error(nm_text)
+        if band_retry_left and kind in _BAND_RETRY_KINDS:
+            band_retry_left = False
+            if _associated_to(ssid, iface):
+                # On the network, waiting for an address: the address wait decides.
+                return rc, nm_text, stage
+            logger.warning(
+                "Join %s: %s (radio's own band choice) — trying the 2.4 GHz side", ssid, nm_text
+            )
+            lock_2g4 = True
+            attempts.insert(i + 1, ("2.4ghz", probe_hidden))
+            i += 1
+            continue
+        if kind != "not_found":
             return rc, nm_text, stage
         logger.warning("Join %s: %s (attempt %d/%d)", ssid, nm_text, i + 1, len(attempts))
+        i += 1
     return rc, nm_text, stage
+
+
+def wifi_lock_path() -> Path:
+    """``/run/wqm1/wifi.lock``, or ``WQM1_WIFI_LOCK`` in tests."""
+    override = os.environ.get("WQM1_WIFI_LOCK")
+    return Path(override) if override else WIFI_LOCK_PATH
+
+
+@contextlib.contextmanager
+def wifi_radio_lock(*, blocking: bool = True) -> Any:
+    """Exclusive flock on the radio. Yields True when this caller holds it.
+
+    ``join_network`` waits (blocking). ``retry_saved_station`` skips when the
+    lock is already held so the 5-minute timer cannot sit on systemd's
+    TimeoutStartSec while a phone join runs (issue #163). A missing
+    ``/run/wqm1`` must not fail commissioning: we log and yield True without
+    a lock so a first boot still joins.
+    """
+    path = wifi_lock_path()
+    fd: int | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, WIFI_LOCK_MODE)
+        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+        fcntl.flock(fd, flags)
+    except BlockingIOError:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        yield False
+        return
+    except OSError as exc:
+        logger.warning("Could not lock wlan0 (%s): %s", path, exc)
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        yield True
+        return
+    try:
+        yield True
+    finally:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
 
 def join_network(
@@ -1451,6 +1795,38 @@ def join_network(
                 portal="up (80)" if result.get("ap_restored") else "down: hotspot down",
             )
         return result
+    with wifi_radio_lock(blocking=True):
+        return _join_network_locked(
+            ssid,
+            password,
+            ap_ssid,
+            ap_passphrase,
+            iface,
+            sleep,
+            clock,
+            address_wait_s,
+            on_failure,
+            hidden=hidden,
+            api_base=api_base,
+            reach=reach,
+        )
+
+
+def _join_network_locked(
+    ssid: str,
+    password: str | None,
+    ap_ssid: str | None,
+    ap_passphrase: str | None,
+    iface: str,
+    sleep: Any,
+    clock: Any,
+    address_wait_s: float,
+    on_failure: Callable[[dict[str, Any]], None] | None,
+    *,
+    hidden: bool,
+    api_base: str | None,
+    reach: Callable[..., dict[str, Any]] | None,
+) -> dict[str, Any]:
     had_ap = ap_active(iface)
     if had_ap:
         stop_ap(iface)
@@ -1459,15 +1835,46 @@ def join_network(
         # and a successful join cannot leave the listener up (#136).
         _disarm_portal("joining")
     try_name = f"{TRY_PROFILE_PREFIX}{secrets.token_hex(4)}"
+    # Scan, association and address share one budget, so the hotspot is back
+    # within about a minute of a join that cannot get onto the router.
+    budget_end = clock() + JOIN_BUDGET_S
     # One argv element for the password, so a space or a quote is the
     # password and not a shell metacharacter. Nothing here logs that element.
-    rc, nm_text, _stage = _connect(
-        ssid, password, iface, sleep, clock, name=try_name, hidden=hidden
+    rc, nm_text, stage = _connect(
+        ssid, password, iface, sleep, clock, name=try_name, hidden=hidden, deadline=budget_end
     )
-    # The address budget starts once NetworkManager has the network, so a
-    # slow scan does not eat the DHCP wait.
-    deadline = clock() + address_wait_s
+    # The address wait fits inside the budget; a connect NetworkManager
+    # finished late still gets ADDRESS_GRACE_S to show its address.
+    deadline = min(clock() + address_wait_s, budget_end)
     fast = _classify_connect_error(nm_text) if rc != 0 else None
+    if rc == 0:
+        deadline = max(deadline, clock() + ADDRESS_GRACE_S)
+    elif fast is None and stage != PROFILE_REFUSED and _associated_to(ssid, iface):
+        # nmcli gave up at the budget (its own timeout) while the radio is
+        # already on this network and only the lease is still coming.
+        # NetworkManager keeps activating after nmcli exits, so the address
+        # gets the same grace a connect that finished late gets.
+        deadline = max(deadline, clock() + ADDRESS_GRACE_S)
+    if rc != 0 and stage == PROFILE_REFUSED:
+        # No profile, nothing activating: waiting for an address would only
+        # keep the hotspot down (Bugbot on #182).
+        fast = fast or "no_association"
+        snap = read_iface_net(iface)
+        return _fail_join(
+            ssid=ssid,
+            password=password,
+            kind=fast,
+            nm_text=nm_text,
+            link_local=list(snap.get("link_local") or []),
+            had_ap=had_ap,
+            ap_ssid=ap_ssid,
+            ap_passphrase=ap_passphrase,
+            iface=iface,
+            sleep=sleep,
+            on_failure=on_failure,
+            profile=try_name,
+            clock=clock,
+        )
     if fast in ("wrong_password", "not_found"):
         snap = read_iface_net(iface)
         # A stale error string must not undo a link that is actually up.
@@ -1485,6 +1892,7 @@ def join_network(
                 sleep=sleep,
                 on_failure=on_failure,
                 profile=try_name,
+                clock=clock,
             )
     while True:
         snap = read_iface_net(iface)
@@ -1511,6 +1919,7 @@ def join_network(
                     sleep=sleep,
                     on_failure=on_failure,
                     profile=try_name,
+                    clock=clock,
                 )
             proof = (reach or reach_bluesignal)(
                 api_base if api_base is not None else _default_api_base(),
@@ -1531,6 +1940,7 @@ def join_network(
                     sleep=sleep,
                     on_failure=on_failure,
                     profile=try_name,
+                    clock=clock,
                 )
             _promote_try_profile(try_name, ssid, iface)
             ip = str(usable[0])
@@ -1570,6 +1980,7 @@ def join_network(
                 sleep=sleep,
                 on_failure=on_failure,
                 profile=try_name,
+                clock=clock,
             )
         sleep(ADDRESS_POLL_S)
 
@@ -1646,6 +2057,7 @@ def _fail_join(
     sleep: Any,
     on_failure: Callable[[dict[str, Any]], None] | None,
     profile: str | None = None,
+    clock: Any = time.monotonic,
 ) -> dict[str, Any]:
     """Record the reason, then raise the hotspot. The hook runs first so the
     setup page has the sentence before the phone can rejoin.
@@ -1670,7 +2082,9 @@ def _fail_join(
     )
     _publish_station(station=f"fail: {short}", portal="down: joining")
     _notify_failure(on_failure, pending)
-    restored = _restore_ap(had_ap, ap_ssid, ap_passphrase, iface, sleep)
+    restored = _restore_ap(
+        had_ap, ap_ssid, ap_passphrase, iface, sleep, clock, secrets_to_hide=(password,)
+    )
     pending["ap_restored"] = restored
     if restored:
         portal = wait_until_reachable(seconds=3.0, pause=sleep)
@@ -1877,7 +2291,7 @@ def ensure_reachable(
 # after an outage and the Pi boots faster than the router; without a retry the
 # unit sat on its hotspot until someone power-cycled it.
 RETRY_STATION_WAIT_S = 40.0
-# bluesignal-wifi-retry.service is killed at TimeoutStartSec=150. The retry
+# bluesignal-wifi-retry.service is killed at TimeoutStartSec=210. The retry
 # starts no saved profile that could run past this, which leaves time to
 # bring the hotspot back.
 RETRY_BUDGET_S = 110.0
@@ -1908,6 +2322,20 @@ def retry_saved_station(
     """
     if netsim.is_virtual():
         return {"skipped": "virtual radio"}
+    with wifi_radio_lock(blocking=False) as held:
+        if not held:
+            return {"skipped": "wlan0 in use"}
+        return _retry_saved_station_locked(ap_ssid, ap_passphrase, iface, sleep, clock, wait_s)
+
+
+def _retry_saved_station_locked(
+    ap_ssid: str,
+    ap_passphrase: str | None,
+    iface: str,
+    sleep: Any,
+    clock: Any,
+    wait_s: float,
+) -> dict[str, Any]:
     if not ap_active(iface):
         return {"skipped": "hotspot not up"}
     clients = ap_clients(iface)
@@ -1953,7 +2381,7 @@ def retry_saved_station(
             with _sigterm_held():
                 if station_connected(iface):
                     _nmcli("device", "disconnect", iface)
-                restored = _restore_ap(True, ap_ssid, ap_passphrase, iface, sleep)
+                restored = _restore_ap(True, ap_ssid, ap_passphrase, iface, sleep, clock)
                 kind = (
                     "no_dhcp"
                     if last_error == "no address"
@@ -1968,6 +2396,159 @@ def retry_saved_station(
     if joined is not None:
         return joined
     return {"ok": restored, "mode": "ap", "ap": restored, "station_failure": failure}
+
+
+# bluesignal-hotspot-guard.timer runs guard_hotspot about once a minute. A
+# unit on neither its site Wi-Fi nor its own hotspot cannot be reached by
+# anyone; before the guard, a failed restore left it that way until a power
+# cycle (the 5-minute retry only runs while the hotspot is up).
+GUARD_STATE = Path("/run/bluesignal/hotspot-guard.json")
+# A unit with a site network saved gets this long to get back onto it by
+# itself (a router rebooting) before the hotspot is raised. A unit with none
+# saved gets the hotspot on the first run that finds it on neither.
+GUARD_SAVED_GRACE_S = 300.0
+# A raise that failed is not tried again for this long. A radio that will not
+# take the hotspot would otherwise be worked for most of every minute, and the
+# card written each time.
+GUARD_RETRY_AFTER_FAIL_S = 600.0
+# Units that drive wlan0 without the radio lock. The guard waits for them.
+_GUARD_WAIT_FOR_UNITS = ("bluesignal-ap-fallback.service",)
+
+
+def guard_state_path() -> Path:
+    env = os.environ.get("WQM1_HOTSPOT_GUARD_STATE")
+    return Path(env) if env else GUARD_STATE
+
+
+def _read_guard() -> dict[str, float]:
+    """``since`` (first run that found neither network) and ``failed_at``."""
+    try:
+        raw = json.loads(guard_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, float] = {}
+    if isinstance(raw, dict):
+        for key in ("since", "failed_at"):
+            try:
+                out[key] = float(raw[key])
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def _write_guard(state: dict[str, float]) -> None:
+    path = guard_state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps(state))
+    except OSError as e:
+        logger.debug("guard state write failed: %s", e)
+
+
+def _clear_guard() -> None:
+    with contextlib.suppress(OSError):
+        guard_state_path().unlink()
+
+
+def _unit_busy(unit: str) -> bool:
+    rc, out, _ = _systemctl("is-active", unit, timeout=5)
+    del rc  # is-active exits non-zero for every state but "active"
+    return (out or "").strip() in ("activating", "deactivating", "reloading")
+
+
+def guard_hotspot(
+    ap_ssid: str,
+    ap_passphrase: str | None = None,
+    iface: str = DEFAULT_WIFI_IFACE,
+    sleep: Any = time.sleep,
+    clock: Any = time.monotonic,
+) -> dict[str, Any]:
+    """Raise the setup hotspot on a unit that is on neither network.
+
+    Skips while a join or the saved-network retry holds the radio, while the
+    boot fallback is still running, when the hotspot is up, and when the
+    unit is on its site Wi-Fi with an address. The first run that finds it
+    on neither records the time under /run; a unit with a site network saved
+    then waits ``GUARD_SAVED_GRACE_S`` from that time, and one with none
+    saved gets the hotspot straight away. The restore is ``_restore_ap``, so
+    a radio that will not take the hotspot leaves its reason on the card.
+    """
+    if netsim.is_virtual():
+        return {"skipped": "virtual radio"}
+    for unit in _GUARD_WAIT_FOR_UNITS:
+        if _unit_busy(unit):
+            return {"skipped": f"{unit} running"}
+    with wifi_radio_lock(blocking=False) as held:
+        if not held:
+            return {"skipped": "wlan0 in use"}
+        return _guard_hotspot_locked(ap_ssid, ap_passphrase, iface, sleep, clock)
+
+
+def _guard_hotspot_locked(
+    ap_ssid: str,
+    ap_passphrase: str | None,
+    iface: str,
+    sleep: Any,
+    clock: Any,
+) -> dict[str, Any]:
+    if ap_active(iface):
+        _clear_guard()
+        if read_portal_mode() != "up":
+            # BlueSignal Setup is on the air, so the page must answer. Its mode
+            # file can go missing (an older unit file let a firmware restart
+            # delete /run/bluesignal), and the page reads that as "down".
+            logger.warning("Setup hotspot is up but the page was not armed; arming it")
+            _arm_portal()
+            return {"skipped": "hotspot up", "rearmed": True}
+        return {"skipped": "hotspot up"}
+    if _station_ready(iface):
+        _clear_guard()
+        return {"skipped": "on the site network"}
+    if iface_state(iface) is None:
+        return {"skipped": f"no {iface}"}
+    now = clock()
+    state = _read_guard()
+    since = state.get("since")
+    if since is None or since > now:
+        since = now
+        state = {"since": since}
+        _write_guard(state)
+    failed_at = state.get("failed_at")
+    if failed_at is not None and failed_at <= now < failed_at + GUARD_RETRY_AFTER_FAIL_S:
+        return {
+            "skipped": "the last raise failed",
+            "retry_in_s": round(failed_at + GUARD_RETRY_AFTER_FAIL_S - now),
+        }
+    profiles = _list_saved_wifi(iface)
+    if profiles is None:
+        return {"skipped": "NetworkManager not answering"}
+    held_for_setup = False
+    if profiles:
+        try:
+            held_for_setup = wifi_reconfirm_required()
+        except Exception:
+            logger.exception("card move check failed")
+    grace = GUARD_SAVED_GRACE_S if profiles and not held_for_setup else 0.0
+    waited = now - since
+    if waited < grace:
+        return {"skipped": "waiting for the saved network", "waited_s": round(waited)}
+    logger.warning(
+        "On neither the site Wi-Fi nor the setup hotspot for %.0f s — raising %s",
+        waited,
+        ap_ssid,
+    )
+    if not iface_usable(iface):
+        prepare_wifi_radio(iface)
+    restored = _restore_ap(True, ap_ssid, ap_passphrase, iface, sleep, clock)
+    if restored:
+        _clear_guard()
+    else:
+        _write_guard({"since": since, "failed_at": clock()})
+    _publish_station(
+        hotspot="up" if restored else "down",
+        portal="up (80)" if restored else "down: hotspot down",
+    )
+    return {"ok": restored, "raised": restored, "waited_s": round(waited)}
 
 
 @contextlib.contextmanager

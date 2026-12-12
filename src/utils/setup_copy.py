@@ -31,7 +31,8 @@ en: dict[str, str] = {
     "rescan_failed": "Couldn't refresh the list. Type the network name if yours isn't here.",
     "none_found": "No networks found yet. Tap Rescan, or type the network name.",
     "only_24": (
-        "Only 2.4 GHz networks show. If yours is 5 GHz only, turn on 2.4 GHz in the router app."
+        "This scan did not hear a 2.4 GHz network. "
+        "You can still pick a name from the list, or type it."
     ),
     "hidden_nearby": "A hidden network is in range. Type its name.",
     "weak": "Weak here. Readings may drop. Move the router or add an extender.",
@@ -40,9 +41,27 @@ en: dict[str, str] = {
         "This network is open. If it has a sign-in page, the unit can't use it. "
         "A network with a normal password works."
     ),
-    "drop_warning": ("Your phone will leave this network when you tap Connect. Watch the lights."),
-    "joining": "Connecting to {ssid}. Watch the lights.",
-    "busy": "Already connecting to {ssid} — watch the lights",
+    "drop_warning": "Your phone leaves this network when you tap Connect.",
+    "joining": "Connecting to {ssid}.",
+    "busy": "The unit is already connecting to {ssid}.",
+    "handover_title": "Connecting to {ssid}",
+    "handover_off": (
+        "BlueSignal Setup turns off while the unit joins, and your phone leaves it. "
+        "That is expected."
+    ),
+    "handover_back": (
+        "If the unit can't join, BlueSignal Setup comes back within five minutes. "
+        "Join it again to see why."
+    ),
+    "handover_joined": (
+        "If BlueSignal Setup does not come back, the unit is on your Wi-Fi. "
+        "Finish in BlueSignal Cloud."
+    ),
+    "handover_away": "BlueSignal Setup is off now. This page updates if it comes back.",
+    "handover_done": (
+        "BlueSignal Setup has not come back, so the unit is most likely on {ssid}. "
+        "Finish in BlueSignal Cloud."
+    ),
     "joined": "{ssid} is connected. Finish in BlueSignal Cloud.",
     "pick_first": "Pick a network, or type its name.",
     "network_name_bad": "That network name can't be used. Pick one from the list.",
@@ -54,8 +73,13 @@ en: dict[str, str] = {
     "password_short": "A Wi-Fi password is 8 to 63 characters. This one is too short.",  # nosec B105 - a sentence
     "password_long": "A Wi-Fi password is 8 to 63 characters. This one is too long.",  # nosec B105 - a sentence
     "password_char": "The password has a character the unit can't type. Type it again.",  # nosec B105 - a sentence
+    "band_soft": (
+        "This scan only heard 5 GHz for that name. You can still join it. "
+        "The unit uses 2.4 GHz when it can."
+    ),
     "refused_band": (
-        "That network is 5 GHz. The unit only uses 2.4 GHz. Turn on 2.4 GHz in the router app."
+        "This scan only heard 5 GHz for that name. You can still join it. "
+        "The unit uses 2.4 GHz when it can."
     ),
     "refused_enterprise": (
         "That network needs a work login, not just a password. The unit can't join it."
@@ -100,8 +124,8 @@ es: dict[str, str] = {
     "rescan_failed": ("No se pudo actualizar la lista. Si su red no aparece, escriba su nombre."),
     "none_found": "Todavía no se encontraron redes. Toque Buscar de nuevo o escriba el nombre.",
     "only_24": (
-        "Solo aparecen redes de 2.4 GHz. Si la suya es solo de 5 GHz, "
-        "active 2.4 GHz en la app del router."
+        "Este barrido no escuchó una red de 2.4 GHz. Aun así puede elegir un "
+        "nombre de la lista o escribirlo."
     ),
     "hidden_nearby": "Hay una red oculta cerca. Escriba su nombre.",
     "weak": (
@@ -115,9 +139,26 @@ es: dict[str, str] = {
         "Esta red está abierta. Si pide iniciar sesión en una página, la unidad no puede usarla. "
         "Una red con contraseña normal sí funciona."
     ),
-    "drop_warning": ("Su teléfono saldrá de esta red cuando toque Conectar. Mire las luces."),
-    "joining": "Conectando a {ssid}. Mire las luces.",
-    "busy": "Ya se está conectando a {ssid} — mire las luces",
+    "drop_warning": "Su teléfono sale de esta red cuando toca Conectar.",
+    "joining": "Conectando a {ssid}.",
+    "busy": "La unidad ya se está conectando a {ssid}.",
+    "handover_title": "Conectando a {ssid}",
+    "handover_off": (
+        "La red BlueSignal Setup se apaga mientras la unidad se conecta, y su teléfono "
+        "sale de ella. Es normal."
+    ),
+    "handover_back": (
+        "Si la unidad no puede conectarse, BlueSignal Setup vuelve en menos de cinco "
+        "minutos. Conéctese a ella otra vez para ver por qué."
+    ),
+    "handover_joined": (
+        "Si BlueSignal Setup no vuelve, la unidad ya está en su Wi-Fi. Termine en BlueSignal Cloud."
+    ),
+    "handover_away": "BlueSignal Setup está apagada ahora. Esta página se actualiza si vuelve.",
+    "handover_done": (
+        "BlueSignal Setup no ha vuelto, así que lo más probable es que la unidad esté "
+        "en {ssid}. Termine en BlueSignal Cloud."
+    ),
     "joined": "{ssid} está conectada. Termine en BlueSignal Cloud.",
     "pick_first": "Elija una red o escriba su nombre.",
     "network_name_bad": "Ese nombre de red no se puede usar. Elija una de la lista.",
@@ -135,8 +176,13 @@ es: dict[str, str] = {
     "password_char": (  # nosec B105 - a sentence
         "La contraseña tiene un carácter que la unidad no puede escribir. Escríbala otra vez."
     ),
+    "band_soft": (
+        "Este barrido solo escuchó 5 GHz para ese nombre. Aun así puede conectarse. "
+        "La unidad usa 2.4 GHz cuando puede."
+    ),
     "refused_band": (
-        "Esa red es de 5 GHz. La unidad solo usa 2.4 GHz. Active 2.4 GHz en la app del router."
+        "Este barrido solo escuchó 5 GHz para ese nombre. Aun así puede conectarse. "
+        "La unidad usa 2.4 GHz cuando puede."
     ),
     "refused_enterprise": (
         "Esa red pide un usuario de trabajo, no solo una contraseña. La unidad no puede conectarse."

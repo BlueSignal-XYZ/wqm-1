@@ -50,6 +50,8 @@ class Radio:
         self.ap = True
         self.calls: list[list[str]] = []
         self.echo_password = False
+        # The password each `connection add` stored (profile name -> psk).
+        self.psks: dict[str, str | None] = {}
 
     def nmcli(self, *args, timeout=15.0):
         a = [str(x) for x in args]
@@ -67,8 +69,25 @@ class Radio:
             if self.echo_password and password:
                 err = f"{err} (tried {password})"
             return 4, "", err
+        if a[:2] == ["connection", "add"] and "con-name" in a:
+            name = a[a.index("con-name") + 1]
+            self.profiles[name] = a[a.index("ssid") + 1]
+            self.psks[name] = a[a.index("wifi-sec.psk") + 1] if "wifi-sec.psk" in a else None
+            return 0, "", ""
+        if a[:2] == ["connection", "up"] and len(a) > 2 and a[2] in self.psks:
+            name = a[2]
+            ssid = self.profiles[name]
+            password = self.psks[name]
+            if self.networks.get(ssid) == password:
+                self.station = ssid
+                return 0, "Connection successfully activated", ""
+            err = "Error: Connection activation failed: Secrets were required, but not provided."
+            if self.echo_password and password:
+                err = f"{err} (tried {password})"
+            return 4, "", err
         if a[:2] == ["connection", "delete"]:
             self.profiles.pop(a[2], None)
+            self.psks.pop(a[2], None)
             return 0, "", ""
         if a[:2] == ["connection", "modify"] and a[3] == "connection.id":
             ssid = self.profiles.pop(a[2])
@@ -103,7 +122,7 @@ def radio(monkeypatch, tmp_path):
     monkeypatch.setattr(netctl, "ap_active", lambda iface="wlan0": r.ap)
     monkeypatch.setattr(netctl, "stop_ap", lambda iface="wlan0": setattr(r, "ap", False))
 
-    def start_ap(ssid, passphrase, iface="wlan0"):
+    def start_ap(ssid, passphrase, iface="wlan0", **_kw):
         r.ap = True
         return {"ok": True}
 
@@ -169,10 +188,12 @@ class TestProvenNetworkSurvives:
 
     def test_the_join_is_tried_under_a_temporary_profile(self, radio):
         _join_direct(HOME, RIGHT)
-        connect = next(c for c in radio.calls if c[:3] == ["device", "wifi", "connect"])
-        name = connect[connect.index("name") + 1]
+        add = next(c for c in radio.calls if c[:2] == ["connection", "add"])
+        name = add[add.index("con-name") + 1]
         assert name.startswith(netctl.TRY_PROFILE_PREFIX)
-        assert connect[connect.index("password") + 1] == RIGHT
+        assert add[add.index("wifi-sec.psk") + 1] == RIGHT
+        up = next(c for c in radio.calls if c[:2] == ["connection", "up"])
+        assert up[2] == name
 
     def test_success_renames_the_profile_and_drops_older_ones_for_that_ssid(self, radio):
         radio.profiles = {HOME: HOME, "Smith old": HOME}
@@ -225,10 +246,12 @@ class TestProvenNetworkSurvives:
 
     def test_a_hidden_network_is_probed_directly_under_the_temporary_name(self, radio):
         _join_direct(HOME, RIGHT, hidden=True)
-        connects = [c for c in radio.calls if c[:3] == ["device", "wifi", "connect"]]
-        assert len(connects) == 1
-        assert connects[0][-2:] == ["hidden", "yes"]
-        assert connects[0][connects[0].index("name") + 1].startswith(netctl.TRY_PROFILE_PREFIX)
+        adds = [c for c in radio.calls if c[:2] == ["connection", "add"]]
+        ups = [c for c in radio.calls if c[:2] == ["connection", "up"]]
+        assert len(adds) == 1 and len(ups) == 1
+        assert adds[0][adds[0].index("802-11-wireless.hidden") + 1] == "yes"
+        assert adds[0][adds[0].index("con-name") + 1].startswith(netctl.TRY_PROFILE_PREFIX)
+        assert ups[0][2] == adds[0][adds[0].index("con-name") + 1]
 
 
 # -- Success means BlueSignal answered ---------------------------------------
@@ -241,29 +264,33 @@ class TestReachBlueSignal:
         assert result["ok"] is True
         assert seen == ["https://api.bluesignal.test/"]
 
-    def test_blocked_for_two_minutes_then_reachable_joins(self):
+    def test_the_hold_is_one_minute(self):
+        # Jacques, 2026-11-23: the hotspot is down for the whole hold.
+        assert netctl.BLUESIGNAL_HOLD_S == 60.0
+
+    def test_blocked_for_forty_seconds_then_reachable_joins(self):
         c = FakeClock()
         result = netctl.reach_bluesignal(
             API,
             sleep=c.sleep,
             clock=c.clock,
-            probe=lambda url: "ok" if c.t >= 120 else "fail",
+            probe=lambda url: "ok" if c.t >= 40 else "fail",
         )
         assert result["ok"] is True
-        assert 120 <= c.t < 180
+        assert 40 <= c.t < 60
 
-    def test_blocked_past_three_minutes_gives_up_at_three(self):
+    def test_blocked_past_a_minute_gives_up_at_one(self):
         c = FakeClock()
         result = netctl.reach_bluesignal(
             API,
             sleep=c.sleep,
             clock=c.clock,
-            probe=lambda url: "ok" if c.t >= 200 else "fail",
+            probe=lambda url: "ok" if c.t >= 80 else "fail",
         )
         assert result["ok"] is False
-        assert 180 <= c.t < 200
+        assert 60 <= c.t < 80
 
-    def test_blocked_for_two_hundred_seconds_fails_the_join_as_no_bluesignal(self, radio):
+    def test_blocked_for_eighty_seconds_fails_the_join_as_no_bluesignal(self, radio):
         c = FakeClock()
         result = netctl.join_network(
             HOME,
@@ -274,7 +301,7 @@ class TestReachBlueSignal:
             clock=c.clock,
             api_base=API,
             reach=lambda base, **k: netctl.reach_bluesignal(
-                base, probe=lambda url: "ok" if c.t >= 200 else "fail", **k
+                base, probe=lambda url: "ok" if c.t >= 80 else "fail", **k
             ),
         )
         assert result["reason"] == "no_bluesignal"

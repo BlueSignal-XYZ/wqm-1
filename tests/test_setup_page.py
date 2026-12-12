@@ -329,6 +329,7 @@ class TestCopy:
 
     def test_every_refusal_and_password_code_has_a_sentence(self):
         for key in (
+            "band_soft",
             "refused_band",
             "refused_enterprise",
             "refused_sae_only",
@@ -393,16 +394,27 @@ class TestNetworks:
         status, view = _json(portal, "GET", "/api/networks")
         assert status == 200
         names = [n["ssid"] for n in view["networks"]]
-        assert names[:2] == ["PondHouse", "Cafe"]
-        assert set(names[2:]) == {"Office5G", "Corp"}
+        assert names == ["Office5G", "PondHouse", "Cafe", "Corp"]
         by = {n["ssid"]: n for n in view["networks"]}
-        assert by["Office5G"]["note"] == "refused_band"
+        assert by["Office5G"]["joinable"] is True
+        assert by["Office5G"]["note"] == "band_soft"
         assert by["Corp"]["note"] == "refused_enterprise"
+        assert by["Corp"]["joinable"] is False
         assert by["Cafe"]["note"] == "open_network"
         assert by["Cafe"]["joinable"] is True
         assert view["hidden"] is True
         assert view["only_24"] is False
         assert "" not in names
+
+    def test_an_open_network_heard_only_on_5ghz_keeps_its_open_warning(self, portal):
+        """Bugbot on #181 (medium): the 5 GHz note replaced the open-network
+        warning, so an installer could join a sign-in network, drop the
+        setup hotspot, and fail."""
+        _cached(portal, [{"ssid": "HotelFree", "signal": 70, "secured": False, "freq_mhz": 5745}])
+        _status, view = _json(portal, "GET", "/api/networks")
+        row = view["networks"][0]
+        assert row["note"] == "open_network"
+        assert row["joinable"] is True
 
     def test_only_5ghz_in_range_says_so(self, portal):
         _cached(portal, [{"ssid": "Office5G", "signal": 90, "secured": True, "freq_mhz": 5180}])
@@ -475,7 +487,7 @@ class TestJoinValidation:
             ({"ssid": "   ", "hidden": True}, "pick_first"),
             ({"ssid": "x" * 33, "password": "hunter2222"}, "network_name_bad"),
             ({"ssid": "Bad\nName", "password": "hunter2222"}, "network_name_bad"),
-            ({"ssid": "Office5G", "password": "hunter2222"}, "refused_band"),
+            ({"ssid": "Office5G", "password": "short"}, "password_short"),
             ({"ssid": "OldRouter", "password": "hunter2222"}, "refused_wep"),
             ({"ssid": "PondHouse"}, "password_needed"),
             ({"ssid": "PondHouse", "password": "short"}, "password_short"),
