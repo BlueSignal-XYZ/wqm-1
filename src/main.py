@@ -44,6 +44,8 @@ from app.workers import (
 )
 from calibration.calibrate import CalibrationManager
 from cloud import CloudClient
+from cloud.device_commands import DeviceCommandDispatcher
+from cloud.device_hardware import Wqm1CommandHardware
 from control.irrigation_hold import IrrigationHold
 from control.led import StatusLEDs
 from control.relay import RelayController
@@ -61,6 +63,7 @@ from sensors.tds import TDSSensor
 from sensors.temperature import DS18B20
 from sensors.turbidity import TurbiditySensor
 from storage.database import WQM1Database
+from utils.atomic import atomic_write_text
 from utils.clock import ClockDiscipline
 from utils.config import (
     ADC_CH_ORP,
@@ -968,6 +971,10 @@ class WQM1App:
                     apply_command=self._apply_cloud_command,
                     on_config_version=self._reconcile_remote_config,
                     on_ota_pending=self._nudge_ota_agent,
+                    apply_device_command=DeviceCommandDispatcher(
+                        hardware=Wqm1CommandHardware(self),
+                        cache_path=Path(self._settings.db_path).with_name("handled-commands.json"),
+                    ).apply,
                 )
             )
             self._heartbeat_worker = HeartbeatWorker(
@@ -1071,10 +1078,11 @@ class WQM1App:
             self._state.request_restart()
             return {"ok": True, "restarting": True}
         if action == "reboot":
-            # Whole-host reboot, not just this service — the Service Window's
-            # break-glass path when a unit is reachable on :8080 but its sshd
-            # is not. We hold no privilege to do it ourselves: relays go to
-            # fail-safe here, the root OTA agent does the reboot.
+            # Whole-host reboot, not just this service, from the Service
+            # Window's Settings page. That page answers only on the unit
+            # itself now (the bench SSH tunnel), so this is no longer a way
+            # in when sshd is dead. We hold no privilege to do it ourselves:
+            # relays go to fail-safe here, the root OTA agent does the reboot.
             return request_host_reboot(self._relays, REBOOT_REQUEST_FLAG)
         if action == "config_reload":
             self._config.reload()
@@ -1403,10 +1411,7 @@ class WQM1App:
         if not persist:
             return
         try:
-            WATER_PROFILE_CACHE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = WATER_PROFILE_CACHE.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(profile))
-            tmp.replace(WATER_PROFILE_CACHE)
+            atomic_write_text(WATER_PROFILE_CACHE, json.dumps(profile))
         except OSError as e:
             logger.warning("Could not cache water profile: %s", e)
 

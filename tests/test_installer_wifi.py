@@ -105,8 +105,9 @@ class TestBand:
         five = _by_ssid(rows, "Home-5G")
         assert five["band"] == "5"
         assert five["freq_mhz"] == 5180
-        assert five["joinable"] is False
-        assert block_reason(five) == BAND_MESSAGE
+        assert five["joinable"] is True
+        assert block_reason(five) is None
+        assert five["band_note"]
 
     def test_no_2_4_network_uses_the_installer_sentence(self):
         only_five = parse_iw_scan(
@@ -120,8 +121,8 @@ class TestBand:
     def test_a_typed_name_that_was_not_seen_says_2_4_only(self):
         rows = parse_iw_scan(IW_MIXED)
         assert unseen_ssid_notice(rows, "Home") is None
-        assert unseen_ssid_notice(rows, "Upstairs-5G") == BAND_MESSAGE
-        assert unseen_ssid_notice(rows, "Home-5G") == BAND_MESSAGE
+        assert unseen_ssid_notice(rows, "Upstairs-5G") is None
+        assert unseen_ssid_notice(rows, "Home-5G")
 
     def test_hidden_ssid_is_kept(self):
         rows = parse_iw_scan(IW_MIXED)
@@ -300,8 +301,8 @@ class TestPasswords:
         monkeypatch.setattr("utils.netctl.reach_gateway_or_dns", lambda *a, **k: True)
         secret = 'a b$c"d!'
         join_network("PondHouse", secret, sleep=lambda _s: None)
-        connect = next(c for c in fake.calls if c[1:4] == ["device", "wifi", "connect"])
-        assert connect[connect.index("password") + 1] == secret
+        add = next(c for c in fake.calls if c[1:3] == ["connection", "add"] and "con-name" in c)
+        assert add[add.index("wifi-sec.psk") + 1] == secret
 
 
 class TestProbes:
@@ -321,19 +322,21 @@ class TestProbes:
 
 
 def _client(tmp_path, mock_hardware, pin="8642"):
-    app = make_app(tmp_path, mock_hardware, pin=pin)
-    client = app.test_client()
-    with client.session_transaction() as sess:
-        sess["pin_verified"] = True
-    return client, app
+    app = make_app(tmp_path, mock_hardware, pin=pin, open_window=True)
+    return app.test_client(), app
 
 
 class TestSetupPage:
-    def test_landing_page_mentions_mobile_data(self, tmp_path, mock_hardware):
+    def test_landing_page_mentions_mobile_data(self, tmp_path, mock_hardware, monkeypatch):
+        # The hotspot lands on the Wi-Fi page now; the note moved with it.
+        from utils import netctl
+
+        monkeypatch.setattr(netctl, "ap_active", lambda iface="wlan0": True)
+        monkeypatch.setattr(netctl, "scan_networks", lambda iface="wlan0": [])
         client, _app = _client(tmp_path, mock_hardware, pin="1234")
-        page = client.get("/setup/").data.decode()
+        page = client.get("/setup/", follow_redirects=True).data.decode()
         assert "turn off mobile data" in page
-        assert "stay connected to WQM1-" in page
+        assert "stay connected to BlueSignal Setup" in page
 
     def test_network_page_shows_bars_and_a_weak_warning(self, tmp_path, mock_hardware, monkeypatch):
         from utils import netctl
@@ -409,9 +412,7 @@ class TestSetupPage:
         assert "WPA3 only" in page
         assert calls == []
 
-    def test_five_gigahertz_is_refused_with_the_sentence(
-        self, tmp_path, mock_hardware, monkeypatch
-    ):
+    def test_five_gigahertz_only_is_still_joined(self, tmp_path, mock_hardware, monkeypatch):
         from utils import netctl
 
         calls: list[tuple] = []
@@ -423,15 +424,30 @@ class TestSetupPage:
                 {"ssid": "Home-5G", "signal": 90, "secured": True, "freq_mhz": 5180}
             ],
         )
-        monkeypatch.setattr(netctl, "join_network", lambda *a, **k: calls.append(a))
+        monkeypatch.setattr(
+            netctl,
+            "join_network",
+            lambda *a, **k: (
+                calls.append(a)
+                or {
+                    "ok": False,
+                    "connected": False,
+                    "ap_restored": True,
+                    "error": "x",
+                    "message": "kept going",
+                    "reason": "no_association",
+                    "ip": None,
+                }
+            ),
+        )
+        monkeypatch.setattr(netctl, "ap_credentials", lambda: ("WQM1-0001", None))
         client, _app = _client(tmp_path, mock_hardware)
         client.post(
             "/setup/network",
             data={"action": "join", "ssid": "Home-5G", "password": "hunter22"},
             follow_redirects=True,
         )
-        assert BAND_MESSAGE in client.get("/setup/network").data.decode()
-        assert calls == []
+        assert calls, "a 5 GHz-only scan row must still start the join"
 
     def test_an_unseen_name_is_still_tried_and_the_sentence_is_kept(
         self, tmp_path, mock_hardware, monkeypatch
@@ -469,7 +485,6 @@ class TestSetupPage:
         )
         page = client.get("/setup/network").data.decode()
         assert "That network was not found" in page
-        assert BAND_MESSAGE in page
 
     def test_trailing_space_warns_before_the_join(self, tmp_path, mock_hardware, monkeypatch):
         from utils import netctl
@@ -604,7 +619,9 @@ class TestSetupPage:
         saved = yaml.safe_load(Path(app.config["CONFIG_PATH"]).read_text())
         assert saved["service_window"]["setup_completed"] is True
 
-    def test_join_also_requires_the_missing_probe_tick(self, tmp_path, mock_hardware, monkeypatch):
+    def test_join_does_not_wait_on_the_probes(self, tmp_path, mock_hardware, monkeypatch):
+        """Getting online is the only on-site step (2026-10-22). A missing
+        probe is Cloud's quiet-probe alert, not a reason to stay offline."""
         from utils import netctl
 
         status = tmp_path / "wqm1-status.txt"
@@ -619,7 +636,12 @@ class TestSetupPage:
                 {"ssid": "PondHouse", "signal": 70, "secured": True, "freq_mhz": 2412}
             ],
         )
-        monkeypatch.setattr(netctl, "join_network", lambda *a, **k: calls.append(a))
+
+        def _join(*a, **k):
+            calls.append(a)
+            return {"connected": False, "error": "wrong password", "ap_restored": True}
+
+        monkeypatch.setattr(netctl, "join_network", _join)
         client, _app = _client(tmp_path, mock_hardware)
         client.post(
             "/setup/network",
@@ -627,9 +649,8 @@ class TestSetupPage:
             follow_redirects=True,
         )
         page = client.get("/setup/network").data.decode()
-        assert "Finish without probe ADC" in page
-        assert "Finish without probe 1-Wire" in page
-        assert calls == []
+        assert "Finish without probe" not in page
+        assert len(calls) == 1
 
 
 def test_percent_only_rows_still_get_bars():

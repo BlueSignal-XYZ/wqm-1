@@ -61,7 +61,7 @@ echo "=== BlueSignal WQM-1 Setup (firmware v$FW_VERSION) ==="
 # card cut from an image that holds them would upload unit 1's bench samples
 # under its own label the moment its key is consumed), the cached water
 # profile, the OTA/reboot request flags, the first-boot marker and the
-# journal. Config (probes, variant, the factory PIN, setup not finished) and
+# journal. Config (probes, variant, setup not finished) and
 # the Wi-Fi the run checks in over stay. Mirrors ops -> Units -> "Bench a
 # WQM-1 run" -> Capture the master image.
 if [ "${1:-}" = "--golden" ]; then
@@ -439,7 +439,7 @@ done
 # files below; this copy is what /opt/bluesignal/current/systemd and an
 # OTA extract share. Without it the setup AP reports the unit missing.
 sudo mkdir -p "$RELEASE_DIR/systemd"
-for unit in wqm1-setup-hostapd.service wqm1-setup-dnsmasq.service bluesignal-captive-portal.service; do
+for unit in wqm1-setup-hostapd.service wqm1-setup-dnsmasq.service bluesignal-captive-portal.service bluesignal-wifi-join.service; do
     sudo cp "$SCRIPT_DIR/systemd/$unit" "$RELEASE_DIR/systemd/"
 done
 if [ -f "$SCRIPT_DIR/scripts/host-pins.py" ]; then
@@ -475,7 +475,7 @@ echo "  current -> $RELEASE_DIR"
 
 # /etc/bluesignal must be writable by the service user, not just readable.
 # The service window provisions the device by rewriting config.yaml (AppKey,
-# cloud_enabled, api_key, PIN). It runs as $INSTALL_USER, so a root-owned
+# cloud_enabled, api_key). It runs as $INSTALL_USER, so a root-owned
 # /etc/bluesignal makes every save fail with a 500 and the provisioning page
 # is read-only in practice — which is the one thing it exists to do.
 sudo chown -R "$INSTALL_USER:$INSTALL_USER" "$INSTALL_DIR" /var/lib/bluesignal /var/log/bluesignal /etc/bluesignal
@@ -500,6 +500,9 @@ sudo sed -e "s/^User=pi$/User=$INSTALL_USER/" \
 sudo sed -e "s/^User=pi$/User=$INSTALL_USER/" \
     "$SCRIPT_DIR/systemd/bluesignal-captive-portal.service" \
     | sudo tee /etc/systemd/system/bluesignal-captive-portal.service > /dev/null
+# The port-80 page's root half: join and rescan, on a local socket only the
+# install user can open (install plan §4). Root, so installed verbatim.
+sudo cp "$SCRIPT_DIR/systemd/bluesignal-wifi-join.service" /etc/systemd/system/
 # OTA agent runs as root (symlink flip + systemctl restart) — install verbatim.
 sudo cp "$SCRIPT_DIR/systemd/bluesignal-ota.service" /etc/systemd/system/
 if [ -f "$SCRIPT_DIR/systemd/bluesignal-provision.service" ]; then
@@ -510,6 +513,14 @@ fi
 # an installer with a phone can reach the Service Window with no site network
 # — commissioning plan, PR 4. Never concurrent with a station link.
 sudo cp "$SCRIPT_DIR/systemd/bluesignal-ap-fallback.service" /etc/systemd/system/
+# While the hotspot is up and idle, retry the saved site network every 5 min
+# (router slower than the Pi after a power cut). Never while a phone is on it.
+sudo cp "$SCRIPT_DIR/systemd/bluesignal-wifi-retry.service" /etc/systemd/system/
+sudo cp "$SCRIPT_DIR/systemd/bluesignal-wifi-retry.timer" /etc/systemd/system/
+# Once a minute: a unit on neither its site Wi-Fi nor its own hotspot gets
+# the hotspot back (a restore that failed after a join used to strand it).
+sudo cp "$SCRIPT_DIR/systemd/bluesignal-hotspot-guard.service" /etc/systemd/system/
+sudo cp "$SCRIPT_DIR/systemd/bluesignal-hotspot-guard.timer" /etc/systemd/system/
 # Not enabled. OnFailure= of bluesignal-ap-fallback.service starts it.
 sudo cp "$SCRIPT_DIR/systemd/wqm1-apfail.service" /etc/systemd/system/
 # Setup AP processes. Not enabled: netctl starts and stops them. The distro
@@ -547,8 +558,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable bluesignal-wqm.service
 sudo systemctl enable bluesignal-service-window.service
 sudo systemctl enable bluesignal-captive-portal.service
+sudo systemctl enable bluesignal-wifi-join.service
 sudo systemctl enable bluesignal-ota.service
 sudo systemctl enable bluesignal-ap-fallback.service
+sudo systemctl enable bluesignal-wifi-retry.timer
+sudo systemctl enable bluesignal-hotspot-guard.timer
 sudo systemctl enable bluesignal-burnin.service
 sudo systemctl enable bluesignal-card.service
 
@@ -571,6 +585,7 @@ echo "[7/9] Installing service window and provisioning tools..."
 sudo tee /etc/tmpfiles.d/bluesignal.conf > /dev/null <<EOF
 d /var/run/bluesignal 0755 $INSTALL_USER $INSTALL_USER -
 d /var/lib/bluesignal 0700 $INSTALL_USER $INSTALL_USER -
+d /run/wqm1 0755 root root -
 EOF
 sudo mkdir -p /var/run/bluesignal
 if [ -f "$SCRIPT_DIR/scripts/provision.py" ]; then
@@ -616,12 +631,13 @@ echo "  6. Start service:    sudo systemctl start bluesignal-wqm"
 echo "  7. View logs:        journalctl -u bluesignal-wqm -f"
 echo ""
 echo "Service Window:"
-echo "  Web UI:              http://$(hostname).local:8080"
-echo "  Default PIN:         1234 (change in /etc/bluesignal/config.yaml)"
+echo "  Bench access:        ssh -L 8080:127.0.0.1:8080 $INSTALL_USER@$(hostname).local"
+echo "                       then open http://localhost:8080"
+echo "  Local page:          hotspot setup only; owners use BlueSignal Cloud. There is no PIN."
 echo ""
 echo "Provisioning:"
 echo "  CLI wizard:          sudo python3 /opt/bluesignal/current/scripts/provision.py"
-echo "  Web wizard:          http://$(hostname).local:8080/provision"
+echo "  Web wizard:          http://localhost:8080/provision (through the bench tunnel)"
 echo ""
 echo "OTA updates:"
 echo "  Layout:              releases in $INSTALL_DIR/releases/, active = $CURRENT_LINK"
