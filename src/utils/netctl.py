@@ -182,6 +182,14 @@ JOIN_TIMEOUT_S = 40
 # came back". The BlueSignal proof after the unit is on the router keeps its
 # own hold (BLUESIGNAL_HOLD_S, spec D5).
 JOIN_BUDGET_S = 55.0
+# How long a skip waits before checking the lock again. Shorter than the
+# later backoff steps so a join that finishes is noticed without spending a
+# restore slot.
+HOTSPOT_RECOVERY_SKIP_S = 5.0
+# Wall-clock bound for ``_recover_hotspot``. The backoff sum is the restore
+# tries; the extra is a concurrent join plus a guard restore that can hold
+# the lock while those tries wait.
+HOTSPOT_RECOVERY_BUDGET_S = sum(HOTSPOT_RECOVERY_BACKOFF_S) + JOIN_BUDGET_S + AP_RESTORE_S
 # A connect that NetworkManager reported as done late in the budget still gets
 # this long to show its address.
 ADDRESS_GRACE_S = 10.0
@@ -1479,6 +1487,28 @@ def _schedule_hotspot_recovery(
     thread.start()
 
 
+def _retry_hotspot(
+    had_ap: bool,
+    ap_ssid: str | None,
+    ap_passphrase: str | None,
+    iface: str,
+    sleep: Any,
+    *,
+    secrets_to_hide: tuple[str | None, ...] = (),
+) -> None:
+    """After an attempted restore failed, kick the guard and keep retrying.
+
+    A join that started with BlueSignal Setup already down must not reset
+    the saved-network grace: the 1-minute timer is already on that case.
+    """
+    if not (had_ap and ap_ssid):
+        return
+    _clear_guard()
+    _schedule_hotspot_recovery(
+        True, ap_ssid, ap_passphrase, iface, sleep, secrets_to_hide=secrets_to_hide
+    )
+
+
 def _recover_hotspot(
     ap_ssid: str,
     ap_passphrase: str | None,
@@ -1491,23 +1521,33 @@ def _recover_hotspot(
 ) -> bool:
     """Bring BlueSignal Setup back after ``_restore_ap`` gave up.
 
-    Sleeps without the radio lock. Each try takes ``wifi_radio_lock``
-    non-blocking and skips if a join already holds it. Stops when the
-    hotspot is up, the unit is on site Wi-Fi, or the backoff is spent.
+    Sleeps without the radio lock. Each restore try takes ``wifi_radio_lock``
+    non-blocking and skips if a join already holds it. A skip does not
+    spend a backoff slot, so recovery still runs after the lock is free.
+    Stops when the hotspot is up, the unit is on site Wi-Fi, the restore
+    backoff is spent, or the wall-clock budget is spent.
     ``secrets_to_hide`` is passed to ``_restore_ap`` so a failed recovery
     cannot overwrite ``wqm1-apfail.txt`` with the site Wi-Fi password.
     """
     waits = backoff if backoff is not None else HOTSPOT_RECOVERY_BACKOFF_S
+    # Tests pass a short ``backoff``; keep their bound to that tuple.
+    budget = sum(waits) if backoff is not None else HOTSPOT_RECOVERY_BUDGET_S
+    skip_wait = min(HOTSPOT_RECOVERY_SKIP_S, waits[0]) if waits else HOTSPOT_RECOVERY_SKIP_S
     last_error = "not attempted"
-    for attempt, wait_s in enumerate(waits, start=1):
-        sleep(wait_s)
+    started = clock()
+    restore_i = 0
+    skipped = False
+    while restore_i < len(waits) and clock() - started < budget:
+        sleep(skip_wait if skipped else waits[restore_i])
+        skipped = False
         with wifi_radio_lock(blocking=False) as held:
             if not held:
                 logger.warning(
                     "Hotspot recovery try %d skipped: radio in use",
-                    attempt,
+                    restore_i + 1,
                 )
                 last_error = "wlan0 in use"
+                skipped = True
                 continue
             if ap_active(iface):
                 logger.info("Hotspot recovery: setup network already up")
@@ -1527,12 +1567,13 @@ def _recover_hotspot(
             if restored:
                 portal = wait_until_reachable(seconds=3.0, pause=sleep)
                 _publish_station(hotspot="up", ssid=ap_ssid, portal=portal)
-                logger.warning("Setup hotspot back on recovery try %d", attempt)
+                logger.warning("Setup hotspot back on recovery try %d", restore_i + 1)
                 return True
             last_error = "start_ap failed"
+            restore_i += 1
     logger.error(
         "Setup hotspot did not come back after %d recovery tries: %s",
-        len(waits),
+        restore_i,
         last_error,
     )
     return False
@@ -2256,13 +2297,10 @@ def _fail_join(
     else:
         _disarm_portal("hotspot down")
         portal = "down: hotspot down"
-        # Immediate restore gave up. The 1-minute guard is a backup; kick it
-        # so a previous failed_at does not wait ten minutes, and schedule a
-        # backed-off retry that skips while a join holds the radio lock.
-        _clear_guard()
-        _schedule_hotspot_recovery(
-            had_ap, ap_ssid, ap_passphrase, iface, sleep, secrets_to_hide=(password,)
-        )
+        # Immediate restore gave up. Kick the 1-minute guard so a previous
+        # failed_at does not wait ten minutes, and keep retrying in this
+        # process. A join that never had the hotspot leaves the guard alone.
+        _retry_hotspot(had_ap, ap_ssid, ap_passphrase, iface, sleep, secrets_to_hide=(password,))
     _publish_station(
         station=f"fail: {short}",
         hotspot="up" if restored else "down",

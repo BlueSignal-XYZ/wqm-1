@@ -725,6 +725,28 @@ class TestStartJoin:
         assert "password" not in (state.get("message") or "").lower()
         assert restored == [True]
 
+    def test_an_exception_that_cannot_restore_the_hotspot_clears_the_guard(
+        self, radio, monkeypatch
+    ):
+        cleared = []
+        scheduled = []
+
+        def boom(*_a, **_k):
+            raise RuntimeError("nmcli exploded")
+
+        monkeypatch.setattr(netctl, "join_network", boom)
+        monkeypatch.setattr(join, "_restore_hotspot", lambda *a, **k: False)
+        monkeypatch.setattr(netctl, "_clear_guard", lambda: cleared.append(True))
+        monkeypatch.setattr(
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
+        )
+        join.start_join(HOME, RIGHT)
+        state = _wait_done()
+        assert state["reason"] == "internal_error"
+        assert cleared == [True]
+        assert scheduled
+        assert scheduled[0][1].get("secrets_to_hide") == (RIGHT,)
+
 
 # -- I2: the password goes nowhere --------------------------------------------
 

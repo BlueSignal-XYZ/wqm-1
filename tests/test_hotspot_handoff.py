@@ -412,6 +412,7 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         assert "hunter22" not in clue.read_text(encoding="utf-8")
         assert scheduled, "a failed restore must schedule the follow-up retry"
         assert scheduled[0][1].get("secrets_to_hide") == ("hunter22",)
+        assert not netctl.guard_state_path().exists()
         first_tries = len(_hostapd_starts(nm))
         nm.hotspot_rc = 0
         assert (
@@ -448,6 +449,69 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         finally:
             os.close(fd)
         assert not _hostapd_starts(nm)
+
+    def test_a_skipped_try_does_not_spend_the_backoff(self, nm, clock):
+        from utils import netctl
+
+        path = netctl.wifi_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        closed = False
+
+        def sleep_then_unlock(s):
+            nonlocal closed
+            clock.sleep(s)
+            if not closed:
+                os.close(fd)
+                closed = True
+
+        nm.hotspot_rc = 0
+        try:
+            assert (
+                netctl._recover_hotspot(
+                    "BlueSignal Setup",
+                    None,
+                    sleep=sleep_then_unlock,
+                    clock=clock,
+                    backoff=(1.0, 1.0),
+                )
+                is True
+            )
+        finally:
+            if not closed:
+                os.close(fd)
+        assert _hostapd_starts(nm)
+
+    def test_a_failed_join_that_never_had_the_hotspot_does_not_reset_the_guard(
+        self, nm, clock, monkeypatch
+    ):
+        from utils import netctl
+
+        scheduled = []
+        monkeypatch.setattr(
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
+        )
+        netctl.guard_state_path().write_text('{"since": 10.0, "failed_at": 20.0}', encoding="utf-8")
+        nm.ap = False
+        nm.join_rc = 4
+        r = _failed_join(netctl, clock)
+        assert r["ap_restored"] is False
+        assert scheduled == []
+        assert netctl._read_guard() == {"since": 10.0, "failed_at": 20.0}
+
+    def test_a_failed_restore_clears_the_guard_fail_backoff(self, nm, clock, monkeypatch, tmp_path):
+        from utils import netctl
+
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(tmp_path / "boot" / "wqm1-apfail.txt"))
+        monkeypatch.setattr(netctl, "_schedule_hotspot_recovery", lambda *a, **k: None)
+        path = netctl.guard_state_path()
+        path.write_text('{"since": 10.0, "failed_at": 20.0}', encoding="utf-8")
+        nm.ap = True
+        nm.join_rc = 4
+        nm.hotspot_rc = 1
+        assert _failed_join(netctl, clock)["ap_restored"] is False
+        assert not path.exists()
 
     def test_a_failed_recovery_restore_still_redacts_the_typed_password(
         self, nm, clock, monkeypatch, tmp_path
