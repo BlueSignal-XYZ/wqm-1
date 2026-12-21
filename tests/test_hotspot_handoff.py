@@ -635,6 +635,41 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         assert "firstpass1" not in text
         assert "[redacted]" in text
 
+    def test_a_shorter_password_does_not_split_a_longer_secret(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        short = "hunter22"
+        longer = "hunter22secret"
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": f"NM: device (wlan0): tried psk {longer}\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        netctl._remember_join_secret(short)
+        netctl._remember_join_secret(longer)
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=(short,),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert longer not in text
+        assert short not in text
+        assert "secret" not in text
+        assert "[redacted]" in text
+
     def test_recovery_stops_if_the_hotspot_is_already_up(self, nm, clock):
         from utils import captive_portal, netctl
 

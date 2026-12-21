@@ -1646,6 +1646,9 @@ def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ())
             if secret and secret not in seen:
                 seen.add(secret)
                 hide.append(secret)
+        # Longer secrets first: a short password that is a prefix of a later
+        # one must not split the later secret before it is redacted.
+        hide.sort(key=len, reverse=True)
         for secret in hide:
             text = _redact_secret_lines(text, secret)
         if not publish_clue(strip_passphrases(text, hide)):
