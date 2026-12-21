@@ -1449,13 +1449,17 @@ def _schedule_hotspot_recovery(
     ap_passphrase: str | None,
     iface: str,
     sleep: Any,
+    *,
+    secrets_to_hide: tuple[str | None, ...] = (),
 ) -> None:
     """Start a backed-off hotspot retry in this process, or no-op in tests.
 
     Tests inject a fake ``sleep``. They call ``_recover_hotspot`` themselves
     so join-path assertions (try counts, ``ap_restored``) stay exact.
     Production ``join_network`` uses ``time.sleep`` and the join service
-    stays up, so the thread outlives the failed join.
+    stays up, so the thread outlives the failed join. ``secrets_to_hide``
+    is the site Wi-Fi password: a failed recovery restore must not write
+    it onto the card.
     """
     if not (had_ap and ap_ssid) or netsim.is_virtual():
         return
@@ -1464,7 +1468,12 @@ def _schedule_hotspot_recovery(
     thread = threading.Thread(
         target=_recover_hotspot,
         name="wqm1-hotspot-recovery",
-        args=(ap_ssid, ap_passphrase, iface),
+        kwargs={
+            "ap_ssid": ap_ssid,
+            "ap_passphrase": ap_passphrase,
+            "iface": iface,
+            "secrets_to_hide": secrets_to_hide,
+        },
         daemon=True,
     )
     thread.start()
@@ -1477,12 +1486,16 @@ def _recover_hotspot(
     sleep: Any = time.sleep,
     clock: Any = time.monotonic,
     backoff: tuple[float, ...] | None = None,
+    *,
+    secrets_to_hide: tuple[str | None, ...] = (),
 ) -> bool:
     """Bring BlueSignal Setup back after ``_restore_ap`` gave up.
 
     Sleeps without the radio lock. Each try takes ``wifi_radio_lock``
     non-blocking and skips if a join already holds it. Stops when the
     hotspot is up, the unit is on site Wi-Fi, or the backoff is spent.
+    ``secrets_to_hide`` is passed to ``_restore_ap`` so a failed recovery
+    cannot overwrite ``wqm1-apfail.txt`` with the site Wi-Fi password.
     """
     waits = backoff if backoff is not None else HOTSPOT_RECOVERY_BACKOFF_S
     last_error = "not attempted"
@@ -1502,7 +1515,15 @@ def _recover_hotspot(
             if _station_ready(iface):
                 logger.info("Hotspot recovery: unit is on the site network")
                 return True
-            restored = _restore_ap(True, ap_ssid, ap_passphrase, iface, sleep, clock)
+            restored = _restore_ap(
+                True,
+                ap_ssid,
+                ap_passphrase,
+                iface,
+                sleep,
+                clock,
+                secrets_to_hide=secrets_to_hide,
+            )
             if restored:
                 portal = wait_until_reachable(seconds=3.0, pause=sleep)
                 _publish_station(hotspot="up", ssid=ap_ssid, portal=portal)
@@ -2239,7 +2260,9 @@ def _fail_join(
         # so a previous failed_at does not wait ten minutes, and schedule a
         # backed-off retry that skips while a join holds the radio lock.
         _clear_guard()
-        _schedule_hotspot_recovery(had_ap, ap_ssid, ap_passphrase, iface, sleep)
+        _schedule_hotspot_recovery(
+            had_ap, ap_ssid, ap_passphrase, iface, sleep, secrets_to_hide=(password,)
+        )
     _publish_station(
         station=f"fail: {short}",
         hotspot="up" if restored else "down",

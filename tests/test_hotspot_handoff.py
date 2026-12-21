@@ -401,7 +401,7 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
         scheduled = []
         monkeypatch.setattr(
-            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append(a)
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
         )
         nm.ap = True
         nm.join_rc = 4
@@ -411,6 +411,7 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         assert clue.exists()
         assert "hunter22" not in clue.read_text(encoding="utf-8")
         assert scheduled, "a failed restore must schedule the follow-up retry"
+        assert scheduled[0][1].get("secrets_to_hide") == ("hunter22",)
         first_tries = len(_hostapd_starts(nm))
         nm.hotspot_rc = 0
         assert (
@@ -447,6 +448,35 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         finally:
             os.close(fd)
         assert not _hostapd_starts(nm)
+
+    def test_a_failed_recovery_restore_still_redacts_the_typed_password(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": "NM: device (wlan0): tried psk hunter22secret\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=("hunter22secret",),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert "hunter22secret" not in text
+        assert "[redacted]" in text
 
     def test_recovery_stops_if_the_hotspot_is_already_up(self, nm, clock):
         from utils import captive_portal, netctl

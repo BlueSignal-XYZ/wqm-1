@@ -365,7 +365,12 @@ def _run(
             restored = _restore_hotspot(ap_ssid, ap_passphrase)
             if not restored:
                 netctl._schedule_hotspot_recovery(
-                    True, ap_ssid, ap_passphrase, netctl.DEFAULT_WIFI_IFACE, _sleep
+                    True,
+                    ap_ssid,
+                    ap_passphrase,
+                    netctl.DEFAULT_WIFI_IFACE,
+                    _sleep,
+                    secrets_to_hide=(password,),
                 )
             _write_state(
                 {
