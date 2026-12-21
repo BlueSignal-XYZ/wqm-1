@@ -40,9 +40,16 @@ relax_dnsmasq_apparmor() {
 
 relax_dnsmasq_apparmor
 
+# The portal runs as wqm1sim. GitHub-hosted checkouts are 0700, which
+# makes tools/sim/unit.py unreadable and the portal exits immediately.
+chmod -R a+rX "$ROOT"
+PYPREFIX="$(cd "$(dirname "$PYTHON")/.." && pwd)"
+chmod -R a+rX "$PYPREFIX"
+
 mkdir -p "$ROOT/commission-sim-out"
 chmod 755 "$ROOT/commission-sim-out"
 echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$ROOT/commission-sim-out/started.txt"
 
 export PYTHONUNBUFFERED=1
+export WQM1_SIM_CI=1
 exec "$PYTHON" "$ROOT/tools/sim/commission.py" --ci "$@"

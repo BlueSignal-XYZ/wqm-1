@@ -543,6 +543,23 @@ def prepare_unit(sim: Path, sc: Scenario) -> None:
     shutil.chown(sim / "state", SIM_USER, SIM_USER)
     os.chmod(sim, 0o755)
     os.chmod(sim / "run", 0o755)
+    ensure_unprivileged_can_read()
+
+
+def ensure_unprivileged_can_read() -> None:
+    """The portal runs as ``wqm1sim``. GitHub-hosted checkouts are often 0700,
+    so that user cannot open ``tools/sim/unit.py`` or ``src/``."""
+    for top in (REPO, REPO / "src", REPO / "tools", HERE):
+        with contextlib.suppress(OSError):
+            os.chmod(top, 0o755)
+    for top in (REPO / "src", HERE):
+        for dirpath, _dirnames, filenames in os.walk(top):
+            with contextlib.suppress(OSError):
+                os.chmod(dirpath, 0o755)
+            for name in filenames:
+                path = Path(dirpath) / name
+                with contextlib.suppress(OSError):
+                    os.chmod(path, path.stat().st_mode | 0o644)
 
 
 def wait_join_socket(sim: Path, timeout: float = 10) -> None:
@@ -577,6 +594,10 @@ def start_unit(sim: Path, sc: Scenario) -> list[subprocess.Popen[bytes]]:
          "--init-groups", py, unit, "portal"],
         env=env, stdout=out, stderr=out, start_new_session=True,
     )  # fmt: skip
+    time.sleep(0.4)
+    if portal.poll() is not None:
+        tail = logs.read_text()[-800:] if logs.exists() else ""
+        raise RuntimeError(f"portal exited immediately (rc {portal.returncode}): {tail}")
     return [join, portal]
 
 
@@ -823,7 +844,8 @@ def run(sim: Path, sc: Scenario, host: str) -> Result:
     try:
         procs += start_router(sim, sc, host)
         procs += start_unit(sim, sc)
-        if not r.check("setup page is listening on the hotspot", wait_portal_after_lease(sim)):
+        ok, detail = wait_portal_after_lease(sim)
+        if not r.check("setup page is listening on the hotspot", ok, detail):
             return r
         attempt(
             sim,
@@ -847,11 +869,38 @@ def run(sim: Path, sc: Scenario, host: str) -> Result:
     finally:
         stop(procs)
         stop_radio(sim)
+        snapshot_scenario_logs(sim, sc.name)
     return r
 
 
-def wait_portal_after_lease(sim: Path) -> bool:
-    return phone_join_hotspot(sim) is not None and wait_portal()
+def wait_portal_after_lease(sim: Path) -> tuple[bool, str]:
+    lease = phone_join_hotspot(sim)
+    if lease is None:
+        return False, _unit_log_tail(sim, "no DHCP lease")
+    if wait_portal():
+        return True, lease.get("ip", "")
+    code, _, _ = phone_http(f"http://{HOTSPOT}/api/state")
+    return False, _unit_log_tail(sim, f"lease {lease.get('ip')} but portal HTTP {code}")
+
+
+def _unit_log_tail(sim: Path, prefix: str, n: int = 400) -> str:
+    text = ""
+    with contextlib.suppress(OSError):
+        text = (sim / "unit.log").read_text()[-n:]
+    text = " ".join(text.split())
+    return f"{prefix}; unit.log: {text}" if text else prefix
+
+
+def snapshot_scenario_logs(sim: Path, name: str) -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true" and not os.environ.get("WQM1_SIM_CI"):
+        return
+    dest = ci_output_dir() / name
+    dest.mkdir(parents=True, exist_ok=True)
+    os.chmod(dest, 0o755)
+    for src in (*sim.glob("*.log"), sim / "unit.log", sim / "radio.json"):
+        if src.is_file():
+            shutil.copy2(src, dest / src.name)
+            os.chmod(dest / src.name, 0o644)
 
 
 def ci_output_dir() -> Path:

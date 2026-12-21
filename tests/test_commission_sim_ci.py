@@ -9,6 +9,8 @@ themselves run in the Commissioning simulator job, not in pytest.
 from __future__ import annotations
 
 import importlib.util
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -123,6 +125,26 @@ def test_board_and_radio_agree():
             raise AssertionError(f"unexpected board {sc.board} on {sc.name}")
         if sc.expect_band == "5":
             assert sc.radio == "dual", sc.name
+
+
+def test_ensure_unprivileged_can_read_opens_a_0700_checkout(tmp_path, monkeypatch):
+    commission = _load_commission()
+    repo = tmp_path / "repo"
+    src = repo / "src" / "utils"
+    here = repo / "tools" / "sim"
+    src.mkdir(parents=True)
+    here.mkdir(parents=True)
+    unit = here / "unit.py"
+    unit.write_text("print(1)\n")
+    (src / "captive_portal.py").write_text("x = 1\n")
+    os.chmod(repo, 0o700)
+    os.chmod(unit, 0o600)
+    monkeypatch.setattr(commission, "REPO", repo)
+    monkeypatch.setattr(commission, "HERE", here)
+    commission.ensure_unprivileged_can_read()
+    assert repo.stat().st_mode & stat.S_IXOTH
+    assert unit.stat().st_mode & stat.S_IROTH
+    assert (src / "captive_portal.py").stat().st_mode & stat.S_IROTH
 
 
 def test_preflight_fails_loudly_without_root(monkeypatch):
