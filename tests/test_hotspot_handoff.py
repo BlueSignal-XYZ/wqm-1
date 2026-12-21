@@ -599,6 +599,42 @@ class TestHotspotRecoversAfterRestoreGivesUp:
         assert "hunter22secret" not in text
         assert "[redacted]" in text
 
+    def test_a_later_join_password_is_redacted_from_an_earlier_recovery(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        """Recovery started with the first join's password; a second join
+        can fail while that thread is still skipping, and its PSK can land
+        in NetworkManager's journal as ``tried psk …``."""
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        later = "laterpass99"
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": f"NM: device (wlan0): tried psk {later}\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        netctl._remember_join_secret("firstpass1")
+        netctl._remember_join_secret(later)
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=("firstpass1",),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert later not in text
+        assert "firstpass1" not in text
+        assert "[redacted]" in text
+
     def test_recovery_stops_if_the_hotspot_is_already_up(self, nm, clock):
         from utils import captive_portal, netctl
 

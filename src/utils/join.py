@@ -376,6 +376,7 @@ def _run(
     except Exception:
         logger.exception("Join %s failed in the background", ssid)
         if not joined:
+            netctl._remember_join_secret(password)
             restored = _restore_hotspot(ap_ssid, ap_passphrase, secrets_to_hide=(password,))
             if not restored:
                 netctl._retry_hotspot(

@@ -190,6 +190,13 @@ HOTSPOT_RECOVERY_SKIP_S = 5.0
 # time is not counted: a slow ``_restore_ap`` must not drop later backoff
 # tries. Long enough for one join plus a guard restore that holds wlan0.
 HOTSPOT_RECOVERY_SKIP_BUDGET_S = JOIN_BUDGET_S + AP_RESTORE_S
+# Join passwords remembered for ``wqm1-apfail.txt``. Recovery can outlive a
+# later join, so a frozen ``secrets_to_hide`` on the recovery thread is not
+# enough: NetworkManager journal lines like ``tried psk <password>`` are not
+# matched by ``psk=`` / ``psk:`` stripping.
+_JOIN_SECRETS_LOCK = threading.Lock()
+_JOIN_SECRETS: list[str] = []
+_JOIN_SECRETS_MAX = 16
 # A connect that NetworkManager reported as done late in the budget still gets
 # this long to show its address.
 ADDRESS_GRACE_S = 10.0
@@ -1503,6 +1510,8 @@ def _retry_hotspot(
     """
     if not (had_ap and ap_ssid):
         return
+    for secret in secrets_to_hide:
+        _remember_join_secret(secret)
     _clear_guard()
     _schedule_hotspot_recovery(
         True, ap_ssid, ap_passphrase, iface, sleep, secrets_to_hide=secrets_to_hide
@@ -1588,6 +1597,26 @@ def _recover_hotspot(
     return False
 
 
+def _remember_join_secret(secret: str | None) -> None:
+    """Keep ``secret`` so a later ``wqm1-apfail.txt`` write can redact it."""
+    if not secret or len(secret) < 4:
+        return
+    with _JOIN_SECRETS_LOCK:
+        if secret not in _JOIN_SECRETS:
+            _JOIN_SECRETS.append(secret)
+        del _JOIN_SECRETS[:-_JOIN_SECRETS_MAX]
+
+
+def _hidden_join_secrets() -> tuple[str, ...]:
+    with _JOIN_SECRETS_LOCK:
+        return tuple(_JOIN_SECRETS)
+
+
+def _clear_join_secrets() -> None:
+    with _JOIN_SECRETS_LOCK:
+        _JOIN_SECRETS.clear()
+
+
 def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ()) -> None:
     """Write why the hotspot is down onto the boot partition. Never raises."""
     try:
@@ -1598,7 +1627,12 @@ def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ())
             f"--- {HOSTAPD_UNIT}\n{_journal_for_clue(HOSTAPD_UNIT, 25)}"
             f"--- NetworkManager.service\n{_journal_for_clue('NetworkManager.service', 25)}"
         )
-        hide = [s for s in secrets_to_hide if s] + known_passphrases()
+        hide: list[str] = []
+        seen: set[str] = set()
+        for secret in (*secrets_to_hide, *_hidden_join_secrets(), *known_passphrases()):
+            if secret and secret not in seen:
+                seen.add(secret)
+                hide.append(secret)
         for secret in hide:
             text = _redact_secret_lines(text, secret)
         if not publish_clue(strip_passphrases(text, hide)):
@@ -2283,6 +2317,7 @@ def _fail_join(
     message = _join_message(kind, link_local)
     short = _STATION_FAIL.get(kind, "could not join")
     logger.warning("Join %s failed (%s): %s", ssid, kind, nm_text or message)
+    _remember_join_secret(password)
     # Drop the failed attempt's profile so NM does not keep retrying a bad
     # password and blocking the AP from coming back.
     if profile:
