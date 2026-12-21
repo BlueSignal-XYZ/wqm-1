@@ -311,6 +311,12 @@ def get_ble_name(device_id: str | None = None) -> str:
 
 SETUP_SSID = "BlueSignal Setup"
 
+# Box-label claim route in BlueSignal Cloud. The serial is the path
+# segment (``/claim/<device_id>``); Cloud asks for the printed claim
+# code when it needs one. Never put a claim token in this URL: the
+# setup network is open, and the token lives on the box, not the page.
+CLOUD_CLAIM_BASE = "https://cloud.bluesignal.xyz/claim/"
+
 
 def ap_name(device_id: str | None = None) -> str:
     """The setup network's name: ``BlueSignal Setup``, for every unit.
@@ -332,3 +338,20 @@ def host_name(device_id: str | None = None) -> str:
     if device_id is None:
         device_id = get_device_id()
     return f"wqm1-{device_id[-4:].lower()}"
+
+
+def mdns_name(device_id: str | None = None) -> str:
+    """mDNS name the installer can type on the site LAN: ``wqm1-0001.local``."""
+    return f"{host_name(device_id)}.local"
+
+
+def cloud_claim_url(device_id: str | None = None) -> str:
+    """Deep link that opens Cloud's claim page with this Unit ID already in the path.
+
+    Cloud's route is ``/claim/:serial`` (marketplace ``ClaimLinkRoute``). A
+    query param is not required. The claim token is not included: the setup
+    hotspot is open, and the token is printed on the box.
+    """
+    if device_id is None:
+        device_id = get_device_id()
+    return f"{CLOUD_CLAIM_BASE}{device_id}"

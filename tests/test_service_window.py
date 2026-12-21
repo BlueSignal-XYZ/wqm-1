@@ -76,10 +76,17 @@ class TestAuth:
         assert b'name="pin"' not in resp.data
         assert b"BlueSignal Cloud" in resp.data
 
-    def test_unauthenticated_lan_is_refused(self, client):
+    def test_unauthenticated_lan_sees_the_unit_id_not_the_dashboard(self, client):
+        from utils.identity import get_device_id
+
         resp = from_addr(client, HOME_NETWORK).get("/")
-        assert resp.status_code == 403
+        assert resp.status_code == 200
         assert b'name="pin"' not in resp.data
+        assert get_device_id().encode() in resp.data
+        assert b"Copy ID" in resp.data
+        assert b"Dashboard" not in resp.data
+        assert b'name="pin"' not in from_addr(client, HOME_NETWORK).get("/settings/").data
+        assert from_addr(client, HOME_NETWORK).get("/settings/").status_code == 403
 
     def test_login_does_not_accept_a_pin(self, client):
         resp = client.post("/login", data={"pin": "9999"}, follow_redirects=False)
@@ -94,7 +101,10 @@ class TestAuth:
             assert not sess.get("pin_verified")
         app.config["TEST_OPEN_WINDOW"] = False
         resp = from_addr(authed_client, HOME_NETWORK).get("/")
-        assert resp.status_code == 403
+        assert resp.status_code == 200
+        assert b"Copy ID" in resp.data
+        assert b"Dashboard" not in resp.data
+        assert from_addr(authed_client, HOME_NETWORK).get("/settings/").status_code == 403
 
 
 class TestDashboard:

@@ -60,7 +60,7 @@ from service_window.health import (
 from utils import join
 from utils.cardmove import card_status_payload, confirm_binding
 from utils.device_keys import identity_qr_payload
-from utils.identity import ap_name
+from utils.identity import ap_name, cloud_claim_url, host_name, mdns_name
 from utils.netctl import forget_saved_wifi
 from utils.wifi_setup import (
     HIDDEN_NOTE,
@@ -100,6 +100,23 @@ def _firmware_starting_ctx() -> dict[str, bool]:
     except Exception:  # noqa: BLE001 — the page must still render
         ready = False
     return {"firmware_starting": not ready}
+
+
+@setup_bp.context_processor
+def _unit_id_ctx() -> dict[str, str]:
+    """Unit ID, Copy ID and Cloud claim link on every setup page.
+
+    The live installer path is the port-80 page; these values still have to
+    be on the 8080 wizard (bench, demo unit, joining/handoff templates).
+    """
+    ident = _identity()
+    device_id = ident["device_id"]
+    return {
+        "identity": ident,
+        "cloud_claim_url": cloud_claim_url(device_id),
+        "mdns_name": mdns_name(device_id),
+        "hostname_short": host_name(device_id),
+    }
 
 
 _CLOUD_KEY_RE = re.compile(r"^[0-9a-zA-Z]{16,128}$")

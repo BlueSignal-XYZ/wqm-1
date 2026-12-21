@@ -67,7 +67,10 @@ class TestClosedToTheSetupNetwork:
     until §10 binds loopback."""
 
     @pytest.mark.parametrize("setup_completed", [False, True])
-    @pytest.mark.parametrize("path", ["/", "/setup/", "/setup/network", "/settings/", "/x"])
+    @pytest.mark.parametrize(
+        "path",
+        ["/", "/setup/", "/setup/network", "/settings/", "/status", "/x"],
+    )
     def test_a_setup_network_client_gets_404_with_the_sentence(
         self, tmp_path, mock_hardware, path, setup_completed
     ):
@@ -118,6 +121,16 @@ class TestForcedSetup:
         login = client.get("/login")
         assert login.status_code == 403
         assert b'name="pin"' not in login.data
+
+    def test_wifi_page_shows_unit_id_and_cloud_link(self, factory_client):
+        from utils.identity import cloud_claim_url, get_device_id
+
+        client, _ = factory_client
+        page = client.get("/setup/network").get_data(as_text=True)
+        assert get_device_id() in page
+        assert "Copy ID" in page
+        assert "Register in BlueSignal Cloud" in page
+        assert cloud_claim_url(get_device_id()) in page
 
     def test_commissioned_unit_is_not_redirected(self, commissioned_client):
         client, _ = commissioned_client
