@@ -516,14 +516,19 @@ pre.output {
 .id-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .id-value {
     font-family: ui-monospace, monospace;
-    font-size: 1.15rem;
+    font-size: 1.05rem;
     background: #f2f5f8;
     border: 1px solid #dde3e9;
     border-radius: 8px;
     padding: 0.55rem 0.8rem;
     user-select: all;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
     word-break: normal;
+    white-space: nowrap;
+    overflow-x: auto;
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
 }
 .unit-id-card {
     padding: 0.9rem 1rem;
@@ -531,12 +536,54 @@ pre.output {
     border: 1px solid #c5d8ec;
     border-radius: 10px;
 }
-.unit-id-card .id-row { flex-wrap: nowrap; align-items: flex-start; }
+.unit-id-card .id-row {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0.55rem;
+}
 .unit-id-card .id-value {
-    flex: 1;
-    min-width: 0;
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    font-size: 0.95rem;
+    letter-spacing: -0.02em;
+}
+.unit-id-card .btn-ghost { align-self: flex-start; }
+.net-stack { display: flex; flex-direction: column; gap: 0.4rem; }
+.net-state, .net-ip, .url-value {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    font-size: 0.92rem;
+}
+.url-value { font-size: 0.82rem; letter-spacing: -0.02em; }
+.meta-line {
+    font-size: 0.82rem;
+    color: #5b6570;
+    margin: 0.55rem 0 0;
+    line-height: 1.4;
+}
+.cloud-status {
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+    margin: 0 0 1rem;
+}
+.cloud-status.info { background: #eff6ff; border: 1px solid #c5d8ec; }
+.cloud-status.ok { background: #dcfce7; border: 1px solid #86efac; }
+.cloud-status.bad { background: #fee2e2; border: 1px solid #fca5a5; }
+.cloud-status-title {
+    font-weight: 700;
+    color: var(--fg);
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+}
+.cloud-status-body {
+    margin: 0.3rem 0 0;
+    color: var(--body);
+    line-height: 1.4;
+    overflow-wrap: break-word;
     word-break: normal;
-    overflow-wrap: anywhere;
 }
 .btn-block { width: 100%; text-align: center; }
 .cloud-quiet-link { color: #3b5266; font-weight: 500; }

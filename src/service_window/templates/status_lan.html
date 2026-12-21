@@ -13,7 +13,7 @@
     <main class="setup-shell">
         <section class="setup-card">
             <h1 class="setup-h1">This unit</h1>
-            <p class="lead">Read-only. Configuration, alerts and the owner stay in BlueSignal Cloud. There is no local sign-in.</p>
+            <p class="lead">Read-only. Configuration, alerts and the owner stay in BlueSignal&nbsp;Cloud. There is no local sign-in.</p>
 
             <div class="id-block unit-id-card" id="unit-card">
                 <div class="id-label">Unit ID</div>
@@ -25,23 +25,24 @@
 
             <div class="id-block">
                 <div class="id-label">On this network</div>
-                <div class="id-row">
-                    <code class="id-value">{% if online %}Online{% else %}Not on Wi-Fi yet{% endif %}{% if wifi_ssid %} · {{ wifi_ssid }}{% endif %}{% if wifi_ip %} · {{ wifi_ip }}{% endif %}</code>
+                <div class="net-stack">
+                    <code class="id-value net-state">{% if online %}Online{% else %}Not on Wi-Fi yet{% endif %}{% if wifi_ssid %} · {{ wifi_ssid }}{% endif %}</code>
+                    {% if wifi_ip %}<code class="id-value net-ip">{{ wifi_ip }}</code>{% endif %}
                 </div>
-                {% if station %}<p class="skip-note">Station: {{ station }}</p>{% endif %}
             </div>
 
             <div class="id-block">
                 <div class="id-label">Find it on this Wi-Fi</div>
-                <div class="id-row">
-                    <code class="id-value">{{ mdns_name }}</code>
-                </div>
-                <p class="skip-note">Open <code>http://{{ mdns_name }}:8080/status</code> from a device on the same network. Firmware v{{ fw_version }}{% if hostname %} · host {{ hostname }}{% endif %}.</p>
+                <code class="id-value">{{ mdns_name }}</code>
+                <p class="skip-note">From a device on the same network, open:</p>
+                <code class="id-value url-value">http://{{ mdns_name }}:8080/status</code>
+                <p class="meta-line">Firmware v{{ fw_version }}{% if hostname %} · host {{ hostname }}{% endif %}</p>
             </div>
 
             {% if registration %}
-            <div class="flash {{ 'success' if registration.status == 'registered' else ('error' if registration.status in ('conflict', 'error') else 'info') }}">
-                Cloud: <b>{{ registration.status }}</b> — {{ registration.message }}
+            <div class="cloud-status {{ 'ok' if registration.status == 'registered' else ('bad' if registration.status in ('conflict', 'error') else 'info') }}">
+                <div class="cloud-status-title">Cloud: {{ registration.status }}</div>
+                <p class="cloud-status-body">{{ registration.message }}</p>
             </div>
             {% endif %}
             {% if pending %}

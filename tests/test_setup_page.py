@@ -358,6 +358,24 @@ class TestNoReload:
         assert "uppercase" not in brand_rule
         assert "letter-spacing:.12em" not in brand_rule
 
+    def test_signal_bars_are_css_not_font_glyphs(self, lang):
+        """Outfit has no block glyphs, so ▮▯ rendered as tofu on the iPhone sheet."""
+        body = captive_portal.render_page(lang).decode("utf-8")
+        css, _, rest = body.partition("</style>")
+        code = "\n".join(_parse(lang).scripts)
+        assert "bars.textContent" not in code
+        assert "bar_text" not in code
+        assert 'createElement("i")' in code
+        assert 'className="ssid"' in code
+        assert 'className="why"' in code
+        assert "flex-direction:column" in css
+        assert ".net .ssid{display:block" in css
+        assert ".net .why{display:block" in css
+        assert ".net .bars i.on{background:var(--blue)}" in css
+        assert "▮" not in body
+        assert "▯" not in body
+        assert rest  # page continues after CSS
+
 
 class TestHeaders:
     def test_the_page_forbids_anything_external(self, portal):
@@ -509,6 +527,8 @@ class TestNetworks:
         assert by["Corp"]["joinable"] is False
         assert by["Cafe"]["note"] == "open_network"
         assert by["Cafe"]["joinable"] is True
+        assert isinstance(by["PondHouse"]["bars"], int)
+        assert 0 <= by["PondHouse"]["bars"] <= 4
         assert view["hidden"] is True
         assert view["only_24"] is False
         assert "" not in names

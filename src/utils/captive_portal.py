@@ -389,14 +389,22 @@ background:#fff6e8;color:#7a3b00;border:1px solid #ead7a8;font-weight:600}}
 #status:empty{{display:none}}
 fieldset{{border:0;margin:1.2rem 0 .4rem;padding:0}}
 legend{{font-weight:650;margin-bottom:.4rem}}
-.net{{display:flex;align-items:center;gap:.7rem;padding:.75rem .8rem;background:var(--card);
+.net{{display:flex;align-items:flex-start;gap:.7rem;padding:.75rem .8rem;background:var(--card);
 border:1px solid var(--rule);border-radius:.75rem;margin:.4rem 0}}
-.net input{{width:1.2rem;height:1.2rem;flex:none}}
-.net .name{{flex:1;overflow-wrap:anywhere}}
-.net .bars{{color:var(--body);font-family:ui-monospace,Menlo,Consolas,monospace;
-letter-spacing:.05em}}
+.net input{{width:1.2rem;height:1.2rem;flex:none;margin-top:.15rem}}
+.net .name{{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:.25rem}}
+.net .ssid{{display:block;overflow-wrap:anywhere}}
+.net .why{{display:block;font-size:.82rem;line-height:1.35;color:var(--body);font-weight:500}}
+.net .bars{{display:inline-flex;align-items:flex-end;gap:2px;height:14px;flex:none;
+margin-top:.2rem}}
+.net .bars i{{display:block;width:4px;background:#d5dce3;border-radius:1px}}
+.net .bars i.on{{background:var(--blue)}}
+.net .bars i:nth-child(1){{height:4px}}
+.net .bars i:nth-child(2){{height:7px}}
+.net .bars i:nth-child(3){{height:10px}}
+.net .bars i:nth-child(4){{height:14px}}
 .net.blocked{{opacity:.65}}
-.net.blocked .why{{display:block;font-size:.85rem;color:#7a3b00}}
+.net.blocked .why{{color:#7a3b00}}
 label.field{{display:block;font-weight:650;margin:1rem 0 .3rem}}
 input[type=text],input[type=password]{{width:100%;font-size:1.05rem;padding:.7rem .75rem;
 border:1px solid #cdd5de;border-radius:.6rem;background:var(--card);color:var(--ink)}}
@@ -424,9 +432,9 @@ background:#f4f9ff;border:1px solid var(--rule)}}
 .unit-card .id-label{{font-size:.75rem;font-weight:650;letter-spacing:.08em;
 text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
 .unit-card .id-row{{display:flex;flex-direction:column;align-items:stretch;gap:.55rem}}
-.unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;
-background:var(--card);border:1px solid var(--rule);border-radius:.5rem;padding:.55rem .7rem;
-user-select:all;overflow-wrap:anywhere}}
+.unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95rem;
+letter-spacing:-.02em;background:var(--card);border:1px solid var(--rule);border-radius:.5rem;
+padding:.55rem .7rem;user-select:all;white-space:nowrap;overflow-x:auto;display:block}}
 #copy-id{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
 min-height:2.5rem;align-self:flex-start}}
 #cloud-link{{color:var(--body);font-weight:500;text-decoration:underline}}
@@ -481,6 +489,18 @@ function onPick(){
   otherBox.hidden=!other.checked;
   note.textContent=other.checked?"":noteFor(nets[p.ssid]);
 }
+function barMeter(n){
+  var filled=Math.max(0,Math.min(4,n.bars|0));
+  var bars=document.createElement("span");
+  bars.className="bars";
+  bars.setAttribute("aria-hidden","true");
+  for(var i=0;i<4;i++){
+    var tick=document.createElement("i");
+    if(i<filled) tick.className="on";
+    bars.appendChild(tick);
+  }
+  return bars;
+}
 function row(n){
   var lab=document.createElement("label");
   lab.className="net"+(n.joinable?"":" blocked");
@@ -488,14 +508,16 @@ function row(n){
   r.type="radio";r.name="net";r.value=n.ssid;r.disabled=!n.joinable;
   r.addEventListener("change",onPick);
   var name=document.createElement("span");
-  name.className="name";name.textContent=n.ssid;
+  name.className="name";
+  var ssid=document.createElement("span");
+  ssid.className="ssid";ssid.textContent=n.ssid;
+  name.appendChild(ssid);
   if(n.note){
     var why=document.createElement("span");
-    why.className="why";why.textContent=C[n.note]||"";name.appendChild(why);
+    why.className="why";why.textContent=C[n.note]||"";
+    name.appendChild(why);
   }
-  var bars=document.createElement("span");
-  bars.className="bars";bars.textContent=n.bar_text||"";
-  lab.appendChild(r);lab.appendChild(name);lab.appendChild(bars);
+  lab.appendChild(r);lab.appendChild(name);lab.appendChild(barMeter(n));
   return lab;
 }
 function render(data){

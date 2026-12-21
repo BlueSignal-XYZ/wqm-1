@@ -76,6 +76,15 @@ class TestLanIdentityRecovery:
         assert font.headers["Content-Type"] == "font/woff2"
         assert font.headers["Cache-Control"] == "public, max-age=86400"
         assert font.data[:4] == b"wOF2"
+        assert "flex-direction: column" in css
+        assert "white-space: nowrap" in css
+        assert 'class="cloud-status-title"' in status
+        assert 'class="meta-line"' in status
+        assert "url-value" in status
+        assert "Station:" not in status
+        assert "Firmware v" in status
+        cloud = status.split("cloud-status", 1)[1].split("setup-actions", 1)[0]
+        assert " — " not in cloud
 
 
 class TestLanStationIp:
@@ -116,7 +125,10 @@ class TestLanStationIp:
         body = client.get("/status").get_data(as_text=True)
         assert "192.168.1.50" in body
         assert "192.168.4.1" not in body
-        assert "Station: ok 192.168.1.50" in body
+        assert "Station:" not in body
+        assert 'class="id-value net-ip"' in body
+        assert "Online · Home" in body
+        assert "Online · Home ·" not in body
 
     def test_pending_identity_tells_the_owner_to_add_the_unit(
         self, tmp_path, mock_hardware, monkeypatch
@@ -127,8 +139,13 @@ class TestLanStationIp:
         client, _app = _lan_client(tmp_path, mock_hardware, monkeypatch, setup_completed=True)
         body = client.get("/status").get_data(as_text=True)
         assert "Reached BlueSignal Cloud" in body
+        assert "Tap below to add this unit." in body
         assert "Waiting for installer to assign" not in body
         assert "Add in BlueSignal Cloud" in body
+        assert "Cloud: pending" in body
+        assert 'class="cloud-status-title"' in body
+        cloud = body.split("cloud-status", 1)[1].split("setup-actions", 1)[0]
+        assert " — " not in cloud
 
 
 class TestSetupNetworkStillClosed:

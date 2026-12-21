@@ -61,9 +61,7 @@ STOP_BACKOFF_S = 3600
 # After a stale_ts with no server clock, wait at least this long for NTP
 # instead of signing the same wrong ts every second. The Pi Zero W has no RTC.
 STALE_WITHOUT_NTP_S = 60
-PENDING_IDENTITY_MESSAGE = (
-    "Reached BlueSignal Cloud — open BlueSignal Cloud below to add this unit."
-)
+PENDING_IDENTITY_MESSAGE = "Reached BlueSignal Cloud. Tap below to add this unit."
 
 _CLOCK: Callable[[], float] = time.time
 _active_config_path = DEFAULT_CONFIG_PATH
@@ -534,16 +532,12 @@ def registration_view() -> dict[str, str]:
     """Installer-facing copy for the setup page. Never includes secrets."""
     status = registration_status()
     copies = {
-        "pending": (
-            "Waiting for a link to register this unit with BlueSignal Cloud. "
-            "No key paste is needed — the unit proves itself."
-        ),
+        "pending": "Waiting for a link to register this unit. No key paste is needed.",
         "registered": "This unit registered itself with BlueSignal Cloud.",
         "conflict": (
-            "This unit's identity key does not match the cloud record. "
-            "Stop and call support — do not keep retrying."
+            "This unit's identity key does not match the cloud record. Stop and call support."
         ),
-        "error": ("Registration did not complete. The unit will retry when it has a link."),
+        "error": "Registration did not complete. The unit will retry when it has a link.",
     }
     state = load_register_state()
     message = copies.get(status, copies["pending"])

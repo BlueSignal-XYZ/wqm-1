@@ -25,6 +25,10 @@ class El {
     this.type = "";
     this.name = "";
     this.className = "";
+    this.attrs = {};
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
   }
   appendChild(child) {
     this.children.push(child);
