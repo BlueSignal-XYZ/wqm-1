@@ -10,9 +10,10 @@ page itself:
 
 * ``GET /`` and ``GET /setup/``: the Wi-Fi page. One HTML document with its
   CSS and JS inline, no external request, English or Spanish from
-  ``Accept-Language``. Every sentence is in ``utils.setup_copy``. The Unit
-  ID, a Copy ID control, and a BlueSignal Cloud claim link stay on the page
-  through the connecting/handoff panel.
+  ``Accept-Language``. Every sentence is in ``utils.setup_copy``. Before
+  Connect the page is Wi-Fi only (no copy-ID prompt, no Cloud button, no
+  QR). After Connect the handoff panel shows Connecting to the network,
+  then the Unit ID with Copy ID, then a calm next step for BlueSignal Cloud.
 * ``GET /api/networks``: the cached scan (``netctl.read_scan_cache``).
 * ``POST /api/rescan``: refresh that cache without dropping the setup
   network.
@@ -29,9 +30,8 @@ No page this process serves reloads itself or replaces its form (I5): the
 page polls ``/api/state`` every 3 s and edits one status line.
 
 From Connect until the join's result, the form is hidden and a handover panel
-says what happens next: BlueSignal Setup turns off and the phone leaves it;
-it comes back within five minutes if the unit cannot join; if it does not
-come back, the unit joined. A poll that does not answer within
+says the phone will switch back to its usual Wi-Fi, and that BlueSignal Setup
+will reappear if the unit cannot join. A poll that does not answer within
 ``POLL_TIMEOUT_MS`` reads as "BlueSignal Setup is off", and after
 ``HANDOVER_GIVE_UP_S`` the panel says the unit is most likely on the network.
 A failure the page sees when the phone is back puts the form back with the
@@ -396,27 +396,25 @@ button{font-size:1.05rem;border-radius:.6rem;padding:.8rem 1rem;border:0;cursor:
 border:1px solid #d3dde6}
 #handover h2{display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .5rem;
 overflow-wrap:anywhere}
-.spin{flex:none;width:1.1rem;height:1.1rem;border-radius:50%;border:.17rem solid #c9d8e6;
-border-top-color:#0b5cad;animation:spin 1s linear infinite}
+.spin{flex:none;width:1.25rem;height:1.25rem;border-radius:50%;border:.22rem solid #c9d8e6;
+border-right-color:#0b5cad;border-top-color:#0b5cad;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 #ho-now{font-weight:600;color:#0d2f4f;overflow-wrap:anywhere}
 #ho-now:empty{display:none}
-#handover ol{margin:.6rem 0 0;padding-left:1.2rem}
-#handover li{margin:.35rem 0}
-.unit-card{margin:0 0 1.1rem;padding:1rem 1.05rem;border-radius:.6rem;
-background:#fff;border:1px solid #d3dde6}
+#ho-status{color:#4a5d6e;font-size:.95rem;margin:.15rem 0 .85rem}
+#ho-next{margin:1rem 0 .35rem}
+.unit-card{margin:1rem 0 0;padding:1rem 1.05rem;border-radius:.6rem;
+background:#f7fbff;border:1px solid #d3dde6}
 .unit-card .id-label{font-size:.75rem;font-weight:650;letter-spacing:.08em;
 text-transform:uppercase;color:#3b5266;margin:0 0 .35rem}
-.unit-card .id-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
-.unit-card .id-value{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;
-background:#f4f7fa;border:1px solid #d3dde6;border-radius:.5rem;padding:.55rem .7rem;
-user-select:all;overflow-wrap:anywhere;flex:1}
+.unit-card .id-row{display:flex;flex-direction:column;align-items:stretch;gap:.55rem}
+.unit-card .id-value{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;
+background:#fff;border:1px solid #d3dde6;border-radius:.5rem;padding:.55rem .7rem;
+user-select:all;overflow-wrap:anywhere}
 #copy-id{background:#e3eaf0;color:#14202b;font-weight:650;padding:.55rem .85rem;
-min-height:2.5rem}
-#cloud-link{display:block;text-align:center;text-decoration:none;background:#0b5cad;
-color:#fff;font-weight:650;padding:.8rem 1rem;border-radius:.6rem;margin:.85rem 0 0}
-.unit-card .muted{margin:.55rem 0 0}
+min-height:2.5rem;align-self:flex-start}
+#cloud-link{color:#3b5266;font-weight:500;text-decoration:underline}
 [hidden]{display:none!important}
 """
 
@@ -436,6 +434,7 @@ var notice=document.getElementById("notice");
 var status=document.getElementById("status");
 var form=document.getElementById("form");
 var intro=document.getElementById("intro");
+var heading=document.getElementById("title");
 var hoBox=document.getElementById("handover");
 var hoTitle=document.getElementById("ho-title");
 var hoNow=document.getElementById("ho-now");
@@ -510,6 +509,7 @@ function handover(ssid){
   if(ho.ssid!==ssid){ho.since=Date.now();ho.away=false;}
   ho.ssid=ssid;
   form.hidden=true;intro.hidden=true;hoBox.hidden=false;
+  if(heading) heading.hidden=true;
   hoTitle.textContent=fmt(C.handover_title,ssid);
   hoNow.textContent="";spin.hidden=false;
   say("");
@@ -518,6 +518,7 @@ function handback(){
   var was=ho.ssid;
   ho.ssid=null;ho.away=false;
   hoBox.hidden=true;form.hidden=false;intro.hidden=false;
+  if(heading) heading.hidden=false;
   return was;
 }
 function gone(){
@@ -652,9 +653,10 @@ def _script_json(value: Any) -> str:
 def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     """The Wi-Fi page in ``lang``. One document, nothing external (I7).
 
-    The Unit ID is on the page (and stays on the connecting/handoff panel)
-    so the installer can copy it before the setup network drops. The Cloud
-    claim link is a user tap after the phone is back on the internet, not a
+    Before Connect the page is only the Wi-Fi form — copying the Unit ID
+    then would wipe a password already on the clipboard (bench, 2026-12-21).
+    After Connect the handoff panel shows the ID with Copy ID, and a quiet
+    Cloud URL. That link is a user tap after the phone has internet, not a
     fetch from this page.
     """
     from utils import setup_copy
@@ -692,16 +694,7 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <body>
 <main>
 <div class="brand">{_BRAND_SVG}BlueSignal</div>
-<h1>{e["title"]}</h1>
-<section id="unit-card" class="unit-card">
-<div class="id-label">{e["unit_id"]}</div>
-<div class="id-row">
-<code id="unit-id" class="id-value">{unit}</code>
-<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
-</div>
-<p class="muted">{e["cloud_note"]}</p>
-<a id="cloud-link" href="{claim}">{e["cloud_register"]}</a>
-</section>
+<h1 id="title">{e["title"]}</h1>
 <div id="intro">
 <p>{e["lead"]}</p>
 <p class="muted">{e["stay_connected"]}</p>
@@ -709,12 +702,17 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <p id="status" role="status" aria-live="polite"></p>
 <section id="handover" hidden>
 <h2><span class="spin" id="ho-spin" aria-hidden="true"></span><span id="ho-title"></span></h2>
+<p id="ho-status">{e["handover_status"]}</p>
 <p id="ho-now" role="status" aria-live="polite"></p>
-<ol>
-<li>{e["handover_off"]}</li>
-<li>{e["handover_back"]}</li>
-<li>{e["handover_joined"]}</li>
-</ol>
+<div id="unit-card" class="unit-card">
+<div class="id-label">{e["unit_id"]}</div>
+<div class="id-row">
+<code id="unit-id" class="id-value">{unit}</code>
+<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
+</div>
+</div>
+<p class="muted" id="ho-next">{e["cloud_next"]}</p>
+<p class="muted"><a id="cloud-link" href="{claim}">{e["cloud_link"]}</a></p>
 </section>
 <form id="form" novalidate>
 <fieldset>

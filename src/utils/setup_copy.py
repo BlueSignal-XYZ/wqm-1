@@ -24,11 +24,9 @@ en: dict[str, str] = {
     "copy_id": "Copy ID",
     "copied": "Copied",
     "copy_failed": "Select the ID and copy it",
-    "cloud_register": "Register in BlueSignal Cloud",
-    "cloud_note": (
-        "Copy this ID before you tap Connect. After your phone is back on "
-        "the internet, open BlueSignal Cloud to finish."
-    ),
+    "cloud_register": "Add in BlueSignal Cloud",
+    "cloud_link": "cloud.bluesignal.xyz",
+    "cloud_next": ("Once back on your Wi-Fi, open cloud.bluesignal.xyz and tap Add Device."),
     "networks": "Wi-Fi networks",
     "other": "Other network (type its name)",
     "name_label": "Network name",
@@ -55,17 +53,9 @@ en: dict[str, str] = {
     "joining": "Connecting to {ssid}.",
     "busy": "The unit is already connecting to {ssid}.",
     "handover_title": "Connecting to {ssid}",
-    "handover_off": (
-        "BlueSignal Setup turns off while the unit joins, and your phone leaves it. "
-        "That is expected."
-    ),
-    "handover_back": (
-        "If the unit can't join, BlueSignal Setup comes back within five minutes. "
-        "Join it again to see why."
-    ),
-    "handover_joined": (
-        "If BlueSignal Setup does not come back, the unit is on your Wi-Fi. "
-        "Finish in BlueSignal Cloud."
+    "handover_status": (
+        "Your phone will switch back to your regular Wi-Fi in a moment. "
+        "If it can't connect, BlueSignal Setup will reappear."
     ),
     "handover_away": "BlueSignal Setup is off now. This page updates if it comes back.",
     "handover_done": (
@@ -132,10 +122,10 @@ es: dict[str, str] = {
     "copy_id": "Copiar ID",
     "copied": "Copiado",
     "copy_failed": "Seleccione el ID y cópielo",
-    "cloud_register": "Registrar en BlueSignal Cloud",
-    "cloud_note": (
-        "Copie este ID antes de tocar Conectar. Cuando su teléfono vuelva a "
-        "tener internet, abra BlueSignal Cloud para terminar."
+    "cloud_register": "Agregar en BlueSignal Cloud",
+    "cloud_link": "cloud.bluesignal.xyz",
+    "cloud_next": (
+        "Cuando vuelva a su Wi-Fi, abra cloud.bluesignal.xyz y toque Agregar dispositivo."
     ),
     "networks": "Redes Wi-Fi",
     "other": "Otra red (escriba su nombre)",
@@ -168,16 +158,9 @@ es: dict[str, str] = {
     "joining": "Conectando a {ssid}.",
     "busy": "La unidad ya se está conectando a {ssid}.",
     "handover_title": "Conectando a {ssid}",
-    "handover_off": (
-        "La red BlueSignal Setup se apaga mientras la unidad se conecta, y su teléfono "
-        "sale de ella. Es normal."
-    ),
-    "handover_back": (
-        "Si la unidad no puede conectarse, BlueSignal Setup vuelve en menos de cinco "
-        "minutos. Conéctese a ella otra vez para ver por qué."
-    ),
-    "handover_joined": (
-        "Si BlueSignal Setup no vuelve, la unidad ya está en su Wi-Fi. Termine en BlueSignal Cloud."
+    "handover_status": (
+        "Su teléfono volverá a su Wi-Fi habitual en un momento. "
+        "Si no puede conectarse, BlueSignal Setup volverá a aparecer."
     ),
     "handover_away": "BlueSignal Setup está apagada ahora. Esta página se actualiza si vuelve.",
     "handover_done": (

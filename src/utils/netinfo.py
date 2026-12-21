@@ -24,6 +24,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from utils.netctl import usable_ipv4
+
 logger = logging.getLogger(__name__)
 
 # Signal thresholds in dBm, judged for a unit that must hold a link unattended
@@ -111,6 +113,8 @@ def wifi_status() -> dict[str, Any]:
     ssid = current_ssid()
     rssi = read_wifi_rssi_dbm()
     ip = local_ip()
+    if ip is not None and not usable_ipv4(ip):
+        ip = None
     # No SSID and no RSSI means no association at all, whatever the route table
     # says (a wired or USB-tethered unit lands here too, and its cloud check
     # below is what actually matters).

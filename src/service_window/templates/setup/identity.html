@@ -15,12 +15,6 @@ The unit registers itself once it has a link — you never paste a key.</p>
 </div>
 {% endif %}
 
-<div class="qr-wrap">
-    <img src="{{ url_for('provision.qr_svg') }}" alt="Device identity QR code" width="220" height="220">
-    <p>Identity QR (v2): device id and public key. Compatible with the existing label printer.</p>
-    <pre class="id-json"><code>{{ qr_json | safe }}</code></pre>
-</div>
-
 {% if registration %}
 <div class="flash {{ 'success' if registration.status == 'registered' else ('error' if registration.status in ('conflict', 'error') else 'info') }}">
     Registration: <b>{{ registration.status }}</b> — {{ registration.message }}

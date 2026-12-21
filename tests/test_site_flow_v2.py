@@ -731,3 +731,15 @@ class TestNetworkModuleFailures:
             "failed": [],
             "kept": "Smith-Home",
         }
+
+
+def test_site_flow_doc_matches_the_live_screens():
+    page = (Path(__file__).resolve().parents[1] / "docs" / "site-flow-v2.md").read_text()
+    assert "Copy this ID before you tap Connect" not in page
+    assert "/cloud/commissioning/new?register=" in page
+    assert "cloud.bluesignal.xyz/claim/<Unit ID>" not in page
+    assert "no qr" in page.lower()
+    assert "Copy ID" in page
+    assert "Add Device" in page
+    assert "192.168.4.1" in page
+    assert "usable IPv4" in page or "usable IPv4 address" in page

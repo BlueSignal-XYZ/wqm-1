@@ -28,11 +28,34 @@ from service_window.health import (
     worst_status,
 )
 from utils.identity import cloud_claim_url, get_device_id, mdns_name
+from utils.netctl import usable_ipv4
 from utils.netinfo import wifi_status
 
 status_bp = Blueprint("status", __name__)
 
 _START_TIME = time.monotonic()
+
+
+def _station_lan_ip(wifi: dict, published_station: str) -> tuple[str, str]:
+    """Live station IPv4 and a sanitized ``station:`` line for the LAN page.
+
+    Never returns the setup AP address. Prefers the live ``wifi_status`` IP
+    so ``/status`` cannot keep showing a cached ``ok 192.168.4.1``.
+    """
+    live = str(wifi.get("ip") or "").split("/", 1)[0].strip()
+    if not usable_ipv4(live):
+        live = ""
+    line = (published_station or "").strip()
+    cached = ""
+    if line.startswith("ok "):
+        cached = line[3:].strip().split()[0] if line[3:].strip() else ""
+        if not usable_ipv4(cached):
+            cached = ""
+            line = ""
+    ip = live or cached
+    if ip:
+        line = f"ok {ip}"
+    return ip, line
 
 
 def _lan_identity() -> str:
@@ -56,8 +79,8 @@ def _lan_identity() -> str:
     except Exception:  # noqa: BLE001
         pending = 0
     published = read_published_status()
-    station = published.get("station") or ""
-    online = bool(wifi.get("ip") or (station.startswith("ok")))
+    wifi_ip, station = _station_lan_ip(wifi, str(published.get("station") or ""))
+    online = bool(wifi_ip)
     return render_template(
         "status_lan.html",
         device_id=device_id,
@@ -65,7 +88,7 @@ def _lan_identity() -> str:
         mdns_name=mdns_name(device_id),
         hostname=platform.node(),
         wifi_ssid=wifi.get("ssid") or "",
-        wifi_ip=wifi.get("ip") or "",
+        wifi_ip=wifi_ip,
         station=station,
         online=online,
         registration=registration_view(),

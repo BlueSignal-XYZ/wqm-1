@@ -278,7 +278,7 @@ class TestNoReload:
         page = _parse(lang)
         assert page.links == []
         for target in page.srcs:
-            if target.startswith("https://cloud.bluesignal.xyz/claim/"):
+            if target.startswith("https://cloud.bluesignal.xyz/"):
                 continue
             assert not target.startswith(("http:", "https:", "//")), target
         code = "\n".join(page.scripts)
@@ -295,11 +295,41 @@ class TestNoReload:
         assert 'data-copy="' + device_id + '"' in body
         assert cloud_claim_url(device_id) in body
         assert 'id="cloud-link"' in body
+        assert "/cloud/commissioning/new?register=" in body
         assert b"192.168.4.1" not in body.encode()
         # The Cloud link is a user tap after the phone has internet, not a
         # fetch the page makes while it is on the setup network.
-        assert "fetch(" in "\n".join(_parse(lang).scripts)
-        assert 'fetch("https://' not in "\n".join(_parse(lang).scripts)
+        scripts = "\n".join(_parse(lang).scripts)
+        assert "fetch(" in scripts
+        assert 'fetch("https://' not in scripts
+        assert "navigator.clipboard" in scripts
+        assert 'execCommand("copy")' in scripts
+
+    def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
+        """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
+        wiped the Wi-Fi password already on the clipboard."""
+        body = captive_portal.render_page(lang).decode("utf-8")
+        handover = body.split('id="handover"', 1)[1]
+        form = body.split('id="form"', 1)[1].split('id="handover"', 1)[0]
+        intro = body.split('id="intro"', 1)[1].split('id="handover"', 1)[0]
+        assert 'id="unit-card"' in handover
+        assert 'id="copy-id"' in handover
+        assert 'id="unit-card"' not in form
+        assert 'id="copy-id"' not in form
+        assert 'id="copy-id"' not in intro
+        assert "Copy this ID before" not in body
+        assert "Copie este ID antes" not in body
+        assert "qr-wrap" not in body.lower()
+        assert "qr code" not in body.lower()
+        assert "<svg" in body  # brand mark only
+        assert body.count("<svg") == 1
+        assert 'id="handover" hidden' in body
+        assert "<ol>" not in body
+        cloud_css = [
+            line for line in body.split("</style>", 1)[0].splitlines() if "#cloud-link" in line
+        ]
+        assert cloud_css
+        assert "background:#0b5cad" not in "".join(cloud_css)
 
 
 class TestHeaders:

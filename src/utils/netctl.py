@@ -908,12 +908,17 @@ def usable_ipv4(addr: str) -> bool:
     """True for a DHCP (or static) IPv4 address an installer can reach.
 
     Link-local ``169.254.x`` is what the stack invents when no one answered
-    DHCP. Loopback, ``0.0.0.0``, and multicast are not a site address either.
+    DHCP. Loopback, ``0.0.0.0``, multicast, and the setup AP address
+    (``192.168.4.1``) are not a site address either. The AP address is the
+    hotspot itself; treating it as a station LAN IP made ``/status`` report
+    ``Station: ok 192.168.4.1`` after a live join (bench, 2026-12-21).
     """
     text = (addr or "").split("/", 1)[0].strip()
     try:
         ip = ipaddress.IPv4Address(text)
     except (ValueError, ipaddress.AddressValueError):
+        return False
+    if text == AP_ADDRESS:
         return False
     return not (ip.is_link_local or ip.is_loopback or ip.is_unspecified or ip.is_multicast)
 

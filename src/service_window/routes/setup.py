@@ -2,7 +2,7 @@
 Guided first-boot setup wizard — the installer-first commissioning path.
 
 Replaces the CLI wizard as the primary way a dealer/installer commissions a
-unit from a phone browser: confirm device identity (v2 QR), watch live
+unit from a phone browser: confirm device identity, watch live
 sensor checks come green, join the site network, and let the unit register
 itself with BlueSignal Cloud. The installer never pastes a device API key.
 Config writes go through the atomic YAML editor; the firmware is restarted
@@ -24,7 +24,6 @@ only as a bench/dev override, clearly marked, not on the installer path.
 """
 
 import contextlib
-import json
 import logging
 import re
 import threading
@@ -59,7 +58,6 @@ from service_window.health import (
 )
 from utils import join
 from utils.cardmove import card_status_payload, confirm_binding
-from utils.device_keys import identity_qr_payload
 from utils.identity import ap_name, cloud_claim_url, host_name, mdns_name
 from utils.netctl import forget_saved_wifi
 from utils.wifi_setup import (
@@ -104,10 +102,10 @@ def _firmware_starting_ctx() -> dict[str, bool]:
 
 @setup_bp.context_processor
 def _unit_id_ctx() -> dict[str, str]:
-    """Unit ID, Copy ID and Cloud claim link on every setup page.
+    """Unit ID and Cloud Add Device link for setup templates.
 
-    The live installer path is the port-80 page; these values still have to
-    be on the 8080 wizard (bench, demo unit, joining/handoff templates).
+    The live installer path is the port-80 page (Wi-Fi only until Connect).
+    The 8080 wizard still needs these values on the joining/handoff pages.
     """
     ident = _identity()
     device_id = ident["device_id"]
@@ -255,7 +253,6 @@ def identity() -> ResponseReturnValue:
         steps=STEPS,
         step="identity",
         identity=_identity(),
-        qr_json=json.dumps(identity_qr_payload(), separators=(",", ":")),
         registration=registration_view(),
         next_url=url_for("setup.sensors"),
     )
@@ -337,6 +334,7 @@ def _joining_page(ssid: str) -> str:
         steps=["network"],
         step="network",
         ssid=ssid,
+        show_unit_id=False,
     )
 
 
@@ -418,6 +416,7 @@ def _begin_join(
             forgotten=state.get("forgotten") or [],
             weak=is_weak_rssi(rssi if isinstance(rssi, int) else None),
             rssi=rssi,
+            show_unit_id=False,
         )
     if state.get("state") == "failed":
         return redirect(url_for("setup.network"))
@@ -515,6 +514,7 @@ def network() -> ResponseReturnValue:
             identity=_identity(),
             registration=registration_view(),
             probe_rows=rows,
+            show_unit_id=False,
             password=extra.get("password", ""),
             trim_warning=extra.get("trim_warning"),
             selected_ssid=extra.get("selected_ssid", ""),
@@ -560,6 +560,7 @@ def network() -> ResponseReturnValue:
                 steps=["network"],
                 step="network",
                 ssid=ssid,
+                show_unit_id=False,
             )
         if action == "keep":
             current_status = wifi_status()
@@ -587,6 +588,7 @@ def network() -> ResponseReturnValue:
                 weak=is_weak_rssi(rssi if isinstance(rssi, int) else None),
                 weak_message=WEAK_SIGNAL_MESSAGE,
                 rssi=rssi,
+                show_unit_id=False,
             )
         if action == "declare":
             backhaul = request.form.get("backhaul", "")

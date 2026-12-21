@@ -48,16 +48,18 @@ Install Raspberry Pi Imager from raspberrypi.com/software if the Mac doesn't
 have it.
 
 1. Put the microSD card in the Mac (16 GB is what we use).
-2. **Choose Device:** the board you have: Raspberry Pi Zero (for a Zero W),
-   Raspberry Pi Zero 2 W, Raspberry Pi 3 or Raspberry Pi 4. The file is the
-   same for all four.
+2. **Choose Device:** the board you have. **Raspberry Pi 4** and
+   **Raspberry Pi Zero 2 W** both take this same `wqm1-pi-zero-<commit>.img.xz`
+   file (so do a Zero W and a Pi 3). Pick the board in the list, then use that
+   one file. A Pi 5 is the other file, `wqm1-pi-5-<commit>.img.xz`.
 3. **Choose OS:** scroll to the bottom, pick **Use custom**, and select the
    `.img.xz`.
 4. **Choose Storage:** the SD card. Check the size so it isn't another disk.
 5. **Next.** When Imager offers OS customisation (hostname, user, Wi-Fi), choose
    **No**, or skip every step. Customisation writes its own Wi-Fi and user over
    the card's setup files. The unit would then join that Wi-Fi instead of
-   raising its setup network, and the card would carry a password.
+   raising its setup network, and the card would carry a password. **No** is
+   required for both a Pi 4 and a Zero 2 W.
 6. Confirm the erase. Imager writes the card, then reads it back to verify it.
    Wait for **Write Successful**. Don't pull the card while it says
    *Verifying*. Imager ejects the card when it's done.
@@ -99,8 +101,8 @@ touch /Volumes/bootfs/burnin && cd ~ && diskutil eject /Volumes/bootfs
 4. The setup network appears on your phone. Its name is the *Setup network*
    line on the card label.
 
-The installer checklist from here (join the site Wi-Fi, claim, first
-reading) is [flash-and-verify.md](flash-and-verify.md).
+The installer checklist from here (join the site Wi-Fi, add the unit in
+BlueSignal Cloud, first reading) is [flash-and-verify.md](flash-and-verify.md).
 
 ## 6. No setup network after 10 minutes
 

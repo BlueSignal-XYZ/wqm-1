@@ -338,7 +338,7 @@ class TestRegisterClient:
         assert state["backoff_s"] >= 5
         view = registration_view()
         assert view["status"] == "pending"
-        assert "Waiting for installer to assign this unit" in view["message"]
+        assert "Reached BlueSignal Cloud" in view["message"]
         assert view["message"] == PENDING_IDENTITY_MESSAGE
         assert "Registration did not complete" not in view["message"]
 
@@ -534,11 +534,10 @@ class TestIdentityQr:
         with app.test_client() as c:
             page = c.get("/setup/identity").get_data(as_text=True)
         assert 'name="api_key"' not in page
-        assert "qr" in page.lower()
+        assert "qr-wrap" not in page.lower()
+        assert "qr code" not in page.lower()
         assert "Registration:" in page
-        assert '"v":2' in page
-        assert '"pk":' in page
-        assert '"device_id":' in page
+        assert "Copy ID" in page
 
 
 class TestSetupOrder:
@@ -570,7 +569,7 @@ class TestSetupOrder:
         with app.test_client() as c:
             page = c.get("/setup/cloud").get_data(as_text=True)
         assert "Registration did not complete" not in page
-        assert "Waiting for installer to assign this unit" in page
+        assert "Reached BlueSignal Cloud" in page
         assert "pending" in page
 
     def test_cloud_page_does_not_wait_on_register(self, tmp_path, mock_hardware, monkeypatch):

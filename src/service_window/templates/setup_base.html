@@ -43,7 +43,7 @@
             {% if firmware_starting %}
             <div class="flash info" id="firmware-starting">The unit is still starting. Checking sensors… Keep this page open.</div>
             {% endif %}
-            {% if identity is defined and identity.device_id %}
+            {% if identity is defined and identity.device_id and show_unit_id|default(true) %}
             {% include "setup/_unit_id.html" %}
             {% endif %}
             {% block content %}{% endblock %}

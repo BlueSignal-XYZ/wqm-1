@@ -91,12 +91,15 @@ def test_the_page_walks_the_handover(lang, tmp_path):
 def test_the_panel_says_what_happens_next(lang):
     page = captive_portal.render_page(lang).decode("utf-8")
     c = setup_copy.LANGUAGES[lang]
-    for key in ("handover_off", "handover_back", "handover_joined"):
+    for key in ("handover_status", "cloud_next"):
         assert c[key] in page or c[key].replace("'", "&#x27;") in page, key
     assert 'id="handover" hidden' in page
     assert 'id="unit-card"' in page
     assert 'id="copy-id"' in page
     assert 'id="cloud-link"' in page
+    assert "<ol>" not in page
+    assert "Copy this ID before" not in page
+    assert "Copie este ID antes" not in page
 
 
 def test_no_sentence_sends_anyone_to_the_lights():
@@ -115,11 +118,9 @@ def test_the_page_waits_out_the_longest_failed_join():
     assert captive_portal.HANDOVER_GIVE_UP_S <= 6 * 60
 
 
-def test_the_five_minutes_in_the_copy_matches_the_page():
+def test_the_give_up_window_is_five_minutes():
     minutes = captive_portal.HANDOVER_GIVE_UP_S / 60
     assert minutes == 5
-    assert "five minutes" in setup_copy.en["handover_back"]
-    assert "cinco minutos" in setup_copy.es["handover_back"]
 
 
 def test_a_poll_gives_up_before_the_next_one_is_due():

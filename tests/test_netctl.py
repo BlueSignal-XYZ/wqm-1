@@ -1005,6 +1005,8 @@ class TestJoinWaitsForAnAddress:
         assert not usable_ipv4("169.254.1.1")
         assert not usable_ipv4("0.0.0.0")
         assert not usable_ipv4("")
+        assert not usable_ipv4("192.168.4.1")
+        assert not usable_ipv4("192.168.4.1/24")
 
     def test_boot_does_not_treat_link_local_as_a_station(self, nm):
         from utils.netctl import ensure_reachable

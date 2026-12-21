@@ -452,3 +452,6 @@ def test_flashing_page_names_the_files_the_workflow_makes():
     assert "wqm1-pi-5-<commit>.img.xz" in page
     assert "Use custom" in page
     assert "customisation" in page
+    assert "Raspberry Pi 4" in page
+    assert "Raspberry Pi Zero 2 W" in page
+    assert "**No**" in page or "choose **No**" in page.lower() or "Choose **No**" in page

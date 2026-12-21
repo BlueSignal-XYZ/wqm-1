@@ -509,6 +509,20 @@ pre.output {
     overflow-wrap: anywhere;
 }
 .btn-block { width: 100%; text-align: center; }
+.cloud-quiet-link { color: #3b5266; font-weight: 500; }
+.spin {
+    display: inline-block;
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 50%;
+    border: 0.17rem solid #c9d8e6;
+    border-top-color: #2c6cb0;
+    animation: wqm1-spin 1s linear infinite;
+    vertical-align: -0.15em;
+    margin-right: 0.35rem;
+}
+@keyframes wqm1-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .qr-detail { margin: 1rem 0 0; }
 .qr-detail summary { cursor: pointer; color: #2c6cb0; font-size: 0.9rem; }
 

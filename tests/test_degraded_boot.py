@@ -254,6 +254,18 @@ class TestBootStatusFile:
         assert "abc" not in leaked
         assert "PRIVATE KEY" not in leaked
 
+    def test_station_ok_never_keeps_the_setup_ap_address(self, monkeypatch, tmp_path):
+        from diagnostics.boot_status import parse_status, write_boot_status
+
+        path = tmp_path / "wqm1-status.txt"
+        monkeypatch.setenv("WQM1_STATUS_FILE", str(path))
+        parsed = parse_status(write_boot_status(station="ok 192.168.4.1", hotspot="station"))
+        assert "192.168.4.1" not in (parsed.get("station") or "")
+        kept = parse_status(write_boot_status())
+        assert "192.168.4.1" not in (kept.get("station") or "")
+        good = parse_status(write_boot_status(station="ok 192.168.1.50"))
+        assert good["station"] == "ok 192.168.1.50"
+
     def test_a_failed_probe_is_unknown_not_down(self, monkeypatch, tmp_path):
         from diagnostics.boot_status import read_hotspot_state
 

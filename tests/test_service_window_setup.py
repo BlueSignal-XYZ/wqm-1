@@ -122,15 +122,17 @@ class TestForcedSetup:
         assert login.status_code == 403
         assert b'name="pin"' not in login.data
 
-    def test_wifi_page_shows_unit_id_and_cloud_link(self, factory_client):
-        from utils.identity import cloud_claim_url, get_device_id
+    def test_wifi_page_is_connect_only(self, factory_client):
+        from utils.identity import get_device_id
 
         client, _ = factory_client
         page = client.get("/setup/network").get_data(as_text=True)
-        assert get_device_id() in page
-        assert "Copy ID" in page
-        assert "Register in BlueSignal Cloud" in page
-        assert cloud_claim_url(get_device_id()) in page
+        assert "Connect" in page
+        assert "Copy ID" not in page
+        assert "Copy this ID before" not in page
+        assert "Register in BlueSignal Cloud" not in page
+        assert "Add in BlueSignal Cloud" not in page
+        assert get_device_id() not in page
 
     def test_commissioned_unit_is_not_redirected(self, commissioned_client):
         client, _ = commissioned_client
@@ -493,8 +495,8 @@ class TestNetworkStepDeclaresTheVariant:
         client, _ = factory_client
         resp = client.get("/setup/network")
         assert resp.status_code == 200
-        assert b"This page goes away" in resp.data
-        assert b">Join</button>" in resp.data
+        assert b"Your phone leaves this network when you tap Connect" in resp.data
+        assert b">Connect</button>" in resp.data
         assert b"PondHouse" in resp.data
         # Straight to the Wi-Fi form: no other-browser detour (founder, 2026-10-22).
         assert b"own-browser" not in resp.data and b"Use Without Internet" not in resp.data
@@ -551,7 +553,7 @@ class TestWizardWalkedInOrder:
         )
         assert r.status_code == 200
         assert b"Joined PondHouse. You&rsquo;re done here." in r.data
-        assert b"finish in BlueSignal Cloud" in r.data
+        assert b"tap Add Device" in r.data
         assert b"BlueSignal-Shop" in r.data
         assert forgot["keep"] == "PondHouse"
 
