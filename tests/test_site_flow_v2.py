@@ -743,3 +743,23 @@ def test_site_flow_doc_matches_the_live_screens():
     assert "Add Device" in page
     assert "192.168.4.1" in page
     assert "usable IPv4" in page or "usable IPv4 address" in page
+    assert "Raspberry Pi 4" in page
+    assert "Zero 2 W" in page
+    assert "wqm1-xxxx.local:8080/status" in page
+    assert "WIFI:T:" not in page
+
+
+def test_readme_self_setup_matches_the_live_screens():
+    page = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    assert "## Self-setup quickstart" in page
+    assert "Raspberry Pi 4" in page
+    assert "Raspberry Pi Zero 2 W" in page
+    assert "BlueSignal Setup" in page
+    assert "Use custom" in page
+    assert "**No**" in page
+    assert "Copy ID" in page
+    assert "Copy this ID before" not in page
+    assert "/cloud/commissioning/new?register=" in page
+    assert "http://192.168.4.1/setup/" in page
+    assert "wqm1-xxxx.local:8080/status" in page
+    assert "wqm1-pi-zero-" in page

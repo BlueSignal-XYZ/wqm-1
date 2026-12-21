@@ -165,6 +165,8 @@ class TestNothingElseAnswers:
         resp, page = _call(portal, method, path)
         assert resp.status == 404
         assert b'href="/setup/"' in page
+        assert b"BlueSignal XYZ" in page
+        assert b"fonts.googleapis" not in page
         assert resp.getheader("Location") is None
 
     def test_classify_names_only_the_page_and_four_routes(self):
@@ -330,6 +332,23 @@ class TestNoReload:
         ]
         assert cloud_css
         assert "background:#0b5cad" not in "".join(cloud_css)
+
+    def test_brand_lockup_matches_bluesignal_xyz(self, lang):
+        from utils.brand import BRAND_MARK_SVG, BRAND_NAME
+
+        body = captive_portal.render_page(lang).decode("utf-8")
+        assert BRAND_NAME in body
+        assert BRAND_MARK_SVG in body
+        assert 'd="M4 8 C8 5, 16 5, 24 8"' in body
+        assert 'stroke="#2d8cf0"' in body
+        assert "BLUESIGNAL" not in body
+        assert "fonts.googleapis" not in body
+        assert "fonts.gstatic" not in body
+        css = body.split("</style>", 1)[0]
+        brand_rule = css.split(".site-brand{", 1)[1].split("}", 1)[0]
+        assert "text-transform:none" in brand_rule
+        assert "uppercase" not in brand_rule
+        assert "letter-spacing:.12em" not in brand_rule
 
 
 class TestHeaders:

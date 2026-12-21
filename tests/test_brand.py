@@ -1,0 +1,21 @@
+"""The portal lockup is the bluesignal.xyz header, served with no remote assets."""
+
+from utils.brand import BRAND_BLUE, BRAND_MARK_SVG, BRAND_NAME, brand_lockup_html
+
+
+def test_wordmark_is_mixed_case_blue_signal_xyz():
+    assert BRAND_NAME == "BlueSignal XYZ"
+    html = brand_lockup_html()
+    assert BRAND_NAME in html
+    assert "BLUESIGNAL" not in html
+    assert "text-transform:uppercase" not in html
+
+
+def test_mark_matches_the_site_header_paths():
+    assert BRAND_BLUE == "#2d8cf0"
+    assert 'viewBox="0 0 28 28"' in BRAND_MARK_SVG
+    assert 'd="M4 8 C8 5, 16 5, 24 8"' in BRAND_MARK_SVG
+    assert 'd="M4 14 C8 11, 16 11, 24 14"' in BRAND_MARK_SVG
+    assert 'd="M4 20 C8 17, 16 17, 24 20"' in BRAND_MARK_SVG
+    assert f'stroke="{BRAND_BLUE}"' in BRAND_MARK_SVG
+    assert brand_lockup_html().count("<svg") == 1

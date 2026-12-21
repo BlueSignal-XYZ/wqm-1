@@ -14,6 +14,7 @@ from werkzeug.wrappers.response import Response
 
 from service_window.auth import auth_bp
 from service_window.config_editor import ConfigWriteError
+from utils.brand import BRAND_MARK_SVG, BRAND_NAME
 
 # Canonical (lowercase) setting names, keyed by the Flask-style uppercase
 # spelling a caller naturally reaches for.
@@ -175,6 +176,10 @@ def create_app(config: dict | None = None, config_path: str | None = None) -> Fl
 
         vendor = read_config(app.config["CONFIG_PATH"]).get("smart_breaker_vendor")
         return {"awg_bound": bool(vendor) and vendor != "none"}
+
+    @app.context_processor
+    def _brand() -> dict:  # type: ignore[reportUnusedFunction]
+        return {"brand_mark_svg": BRAND_MARK_SVG, "brand_name": BRAND_NAME}
 
     # Until the setup wizard finished, every page funnels into /setup — a
     # unit can't be left half-commissioned by accident. There is no PIN to

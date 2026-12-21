@@ -75,6 +75,8 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any
 
+from utils.brand import BRAND_LOCKUP_CSS, brand_lockup_html
+
 logger = logging.getLogger("wqm1.captive_portal")
 
 PORTAL_HOST = "192.168.4.1"
@@ -360,62 +362,65 @@ def cross_site(method: str, headers: Any, host: str) -> bool:
 
 # --- The page ---------------------------------------------------------------
 
-_PAGE_CSS = """
-:root{color-scheme:light}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-background:#f4f7fa;color:#14202b;font-size:17px;line-height:1.45}
-main{max-width:30rem;margin:0 auto;padding:1.5rem 1.1rem 3rem}
-.brand{display:flex;align-items:center;gap:.5rem;color:#3b5266;font-size:.8rem;
-font-weight:650;letter-spacing:.12em;text-transform:uppercase;margin-bottom:1.4rem}
-h1{font-size:1.5rem;margin:0 0 .4rem;letter-spacing:-.01em}
-p{margin:.4rem 0}
-.muted{color:#4a5d6e;font-size:.95rem}
-#status{min-height:1.5em;margin:1rem 0;padding:.75rem .9rem;border-radius:.6rem;
-background:#e3eef8;color:#0d2f4f;font-weight:600}
-#status:empty{display:none}
-fieldset{border:0;margin:1.2rem 0 .4rem;padding:0}
-legend{font-weight:650;margin-bottom:.4rem}
-.net{display:flex;align-items:center;gap:.7rem;padding:.75rem .8rem;background:#fff;
-border:1px solid #d3dde6;border-radius:.6rem;margin:.4rem 0}
-.net input{width:1.2rem;height:1.2rem;flex:none}
-.net .name{flex:1;overflow-wrap:anywhere}
-.net .bars{color:#3b5266;font-family:monospace;letter-spacing:.05em}
-.net.blocked{opacity:.65}
-.net.blocked .why{display:block;font-size:.85rem;color:#7a3b00}
-label.field{display:block;font-weight:650;margin:1rem 0 .3rem}
-input[type=text],input[type=password]{width:100%;font-size:1.05rem;padding:.7rem .75rem;
-border:1px solid #9fb1c1;border-radius:.5rem;background:#fff;color:#14202b}
-.check{display:flex;align-items:center;gap:.5rem;margin:.6rem 0;font-size:.95rem}
-.note{font-size:.95rem;color:#7a3b00;margin:.5rem 0}
-.note:empty{display:none}
-button{font-size:1.05rem;border-radius:.6rem;padding:.8rem 1rem;border:0;cursor:pointer}
-#connect{width:100%;background:#0b5cad;color:#fff;font-weight:650;margin-top:1rem}
-#rescan{background:#e3eaf0;color:#14202b;margin:.4rem 0}
-#handover{margin:1rem 0;padding:1rem 1.1rem;border-radius:.6rem;background:#fff;
-border:1px solid #d3dde6}
-#handover h2{display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .5rem;
-overflow-wrap:anywhere}
-.spin{flex:none;width:1.25rem;height:1.25rem;border-radius:50%;border:.22rem solid #c9d8e6;
-border-right-color:#0b5cad;border-top-color:#0b5cad;animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.spin{animation:none}}
-#ho-now{font-weight:600;color:#0d2f4f;overflow-wrap:anywhere}
-#ho-now:empty{display:none}
-#ho-status{color:#4a5d6e;font-size:.95rem;margin:.15rem 0 .85rem}
-#ho-next{margin:1rem 0 .35rem}
-.unit-card{margin:1rem 0 0;padding:1rem 1.05rem;border-radius:.6rem;
-background:#f7fbff;border:1px solid #d3dde6}
-.unit-card .id-label{font-size:.75rem;font-weight:650;letter-spacing:.08em;
-text-transform:uppercase;color:#3b5266;margin:0 0 .35rem}
-.unit-card .id-row{display:flex;flex-direction:column;align-items:stretch;gap:.55rem}
-.unit-card .id-value{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;
-background:#fff;border:1px solid #d3dde6;border-radius:.5rem;padding:.55rem .7rem;
-user-select:all;overflow-wrap:anywhere}
-#copy-id{background:#e3eaf0;color:#14202b;font-weight:650;padding:.55rem .85rem;
-min-height:2.5rem;align-self:flex-start}
-#cloud-link{color:#3b5266;font-weight:500;text-decoration:underline}
-[hidden]{display:none!important}
+_PAGE_CSS = f"""
+:root{{color-scheme:light;--ink:#0b1220;--body:#4b5563;--muted:#8a93a0;--blue:#2d8cf0;
+--rule:#e5e8ec;--panel:#f7f9fb;--card:#fff}}
+*{{box-sizing:border-box}}
+body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",
+Arial,sans-serif;background:var(--panel);color:var(--ink);font-size:17px;line-height:1.45}}
+main{{max-width:30rem;margin:0 auto;padding:1.5rem 1.1rem 3rem}}
+{BRAND_LOCKUP_CSS}
+h1{{font-size:1.5rem;margin:0 0 .4rem;letter-spacing:-.02em;font-weight:700}}
+p{{margin:.4rem 0}}
+.muted{{color:var(--body);font-size:.95rem}}
+a{{color:var(--blue)}}
+#status{{min-height:1.5em;margin:1rem 0;padding:.75rem .9rem;border-radius:.75rem;
+background:#fff6e8;color:#7a3b00;border:1px solid #ead7a8;font-weight:600}}
+#status:empty{{display:none}}
+fieldset{{border:0;margin:1.2rem 0 .4rem;padding:0}}
+legend{{font-weight:650;margin-bottom:.4rem}}
+.net{{display:flex;align-items:center;gap:.7rem;padding:.75rem .8rem;background:var(--card);
+border:1px solid var(--rule);border-radius:.75rem;margin:.4rem 0}}
+.net input{{width:1.2rem;height:1.2rem;flex:none}}
+.net .name{{flex:1;overflow-wrap:anywhere}}
+.net .bars{{color:var(--body);font-family:ui-monospace,Menlo,Consolas,monospace;
+letter-spacing:.05em}}
+.net.blocked{{opacity:.65}}
+.net.blocked .why{{display:block;font-size:.85rem;color:#7a3b00}}
+label.field{{display:block;font-weight:650;margin:1rem 0 .3rem}}
+input[type=text],input[type=password]{{width:100%;font-size:1.05rem;padding:.7rem .75rem;
+border:1px solid #cdd5de;border-radius:.6rem;background:var(--card);color:var(--ink)}}
+.check{{display:flex;align-items:center;gap:.5rem;margin:.6rem 0;font-size:.95rem}}
+.note{{font-size:.95rem;color:#7a3b00;margin:.5rem 0}}
+.note:empty{{display:none}}
+button{{font-size:1.05rem;border-radius:.75rem;padding:.8rem 1rem;border:0;cursor:pointer;
+font-weight:600}}
+#connect{{width:100%;background:var(--blue);color:#fff;margin-top:1rem}}
+#rescan{{background:#eef1f4;color:var(--ink);margin:.4rem 0}}
+#handover{{margin:1rem 0;padding:1rem 1.1rem;border-radius:.75rem;background:var(--card);
+border:1px solid var(--rule)}}
+#handover h2{{display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .5rem;
+overflow-wrap:anywhere;letter-spacing:-.01em}}
+.spin{{flex:none;width:1.25rem;height:1.25rem;border-radius:50%;border:.22rem solid #d7e7f8;
+border-right-color:var(--blue);border-top-color:var(--blue);animation:spin 1s linear infinite}}
+@keyframes spin{{to{{transform:rotate(360deg)}}}}
+@media (prefers-reduced-motion:reduce){{.spin{{animation:none}}}}
+#ho-now{{font-weight:600;color:var(--ink);overflow-wrap:anywhere}}
+#ho-now:empty{{display:none}}
+#ho-status{{color:var(--body);font-size:.95rem;margin:.15rem 0 .85rem}}
+#ho-next{{margin:1rem 0 .35rem}}
+.unit-card{{margin:1rem 0 0;padding:1rem 1.05rem;border-radius:.75rem;
+background:#f4f9ff;border:1px solid var(--rule)}}
+.unit-card .id-label{{font-size:.75rem;font-weight:650;letter-spacing:.08em;
+text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
+.unit-card .id-row{{display:flex;flex-direction:column;align-items:stretch;gap:.55rem}}
+.unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;
+background:var(--card);border:1px solid var(--rule);border-radius:.5rem;padding:.55rem .7rem;
+user-select:all;overflow-wrap:anywhere}}
+#copy-id{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
+min-height:2.5rem;align-self:flex-start}}
+#cloud-link{{color:var(--body);font-weight:500;text-decoration:underline}}
+[hidden]{{display:none!important}}
 """
 
 _PAGE_JS = """
@@ -631,12 +636,6 @@ if(copyBtn){
 })();
 """
 
-_BRAND_SVG = (
-    '<svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true">'
-    '<path d="M4 8c4-3 12-3 20 0M4 14c4-3 12-3 20 0M4 20c4-3 12-3 20 0" '
-    'fill="none" stroke="#0b5cad" stroke-width="2.2" stroke-linecap="round"/></svg>'
-)
-
 _PAGE_CACHE: dict[str, bytes] = {}
 
 
@@ -693,7 +692,7 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 </head>
 <body>
 <main>
-<div class="brand">{_BRAND_SVG}BlueSignal</div>
+{brand_lockup_html()}
 <h1 id="title">{e["title"]}</h1>
 <div id="intro">
 <p>{e["lead"]}</p>
@@ -754,9 +753,12 @@ def not_found_page() -> bytes:
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        "<title>Not found</title></head><body>"
+        f"<title>Not found</title><style>{_PAGE_CSS}</style></head><body><main>"
+        f"{brand_lockup_html()}"
+        "<h1>Not found</h1>"
+        '<p class="muted">This page is not on the setup network.</p>'
         f'<p><a href="{SETUP_PATH}">Open the Wi-Fi setup page</a></p>'
-        "</body></html>"
+        "</main></body></html>"
     ).encode()
 
 

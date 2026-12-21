@@ -10,11 +10,12 @@ the firmware half. Remaining hardware checks are in the list below.
 
 ## What the installer does
 
+Raspberry Pi 4 and Raspberry Pi Zero 2 W take the same `wqm1-pi-zero` card
+image. Flash it with Raspberry Pi Imager, **Use custom**, and **No** to
+OS customisation ([flash-a-card.md](flash-a-card.md)). Then:
+
 1. Join the open network **BlueSignal Setup** (install plan §5: the same
-   name on every unit, no password). A setup card printed before §5 has a
-   QR for the old per-unit network and passphrase; it no longer joins
-   anything. Reprint it from the marketplace bench script once that script
-   writes `WIFI:T:nopass;S:BlueSignal Setup;;`.
+   name on every unit, no password). It is not a per-unit SSID.
 2. The Wi-Fi page **opens by itself** (captive portal, port 80). No
    address, no password, no PIN, **no QR**, no Cloud button. That screen
    has one job: pick the home Wi-Fi, paste or type the password, tap
@@ -26,12 +27,19 @@ the firmware half. Remaining hardware checks are in the list below.
    step. Copy the ID *now* (the clipboard is free). Once the phone is
    back on the home Wi-Fi, open BlueSignal Cloud
    (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
-   and tap **Add Device**. The box label still works; the page never
-   depends on scanning a QR. If the Unit ID was missed, open
+   and tap **Add Device**. If the Unit ID was missed, open
    `http://<pi-ip>:8080/status` or `http://wqm1-xxxx.local:8080/status`
    on the home Wi-Fi — that page is read-only identity, not local
    sign-in, and its **Add in BlueSignal Cloud** button uses the same
    Add Device URL.
+
+## If something stalls
+
+| What you see | Do this |
+|---|---|
+| No captive page after joining **BlueSignal Setup** | Turn mobile data off. Open `http://192.168.4.1/setup/` (not `:8080`). |
+| Wrong Wi-Fi password, or Connect fails | Wait. **BlueSignal Setup** comes back within about a minute. Rejoin; the page names the failure. Try again. |
+| Need the Unit ID on the home LAN | `http://wqm1-xxxx.local:8080/status` or `http://<lan-ip>:8080/status`. Copy ID, then Add Device. |
 
 The Connect screen says the phone will leave BlueSignal Setup. The
 handoff screen says the phone will switch back to regular Wi-Fi, and

@@ -1,11 +1,13 @@
-/* WQM-1 Service Window — minimal, mobile-friendly CSS */
+/* WQM-1 Service Window — bluesignal.xyz tokens, local assets only */
 :root {
-    --bg: #f5f5f5;
-    --fg: #1a1a1a;
-    --accent: #2563eb;
-    --accent-hover: #1d4ed8;
+    --bg: #f7f9fb;
+    --fg: #0b1220;
+    --accent: #2d8cf0;
+    --accent-hover: #1b7ae0;
     --card-bg: #fff;
-    --border: #e0e0e0;
+    --border: #e5e8ec;
+    --muted: #8a93a0;
+    --body: #4b5563;
     --success: #16a34a;
     --error: #dc2626;
     --warn: #ca8a04;
@@ -16,7 +18,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     background: var(--bg);
     color: var(--fg);
     display: flex;
@@ -113,10 +115,11 @@ h2 { margin: 1.5rem 0 0.75rem; font-size: 1.2rem; }
     background: var(--accent);
     color: #fff;
     border: none;
-    border-radius: 4px;
+    border-radius: 10px;
     cursor: pointer;
     text-decoration: none;
     font-size: 0.9rem;
+    font-weight: 600;
     margin-top: 0.5rem;
 }
 
@@ -258,7 +261,7 @@ pre.output {
 
 .health-message { margin-top: 6px; font-size: 0.95rem; line-height: 1.45; }
 .health-detail { margin-top: 8px; font-size: 0.9rem; }
-.health-detail summary { cursor: pointer; color: #2c6cb0; }
+.health-detail summary { cursor: pointer; color: var(--accent); }
 .health-detail p { margin: 6px 0 0; }
 
 .steps-bar {
@@ -276,7 +279,7 @@ pre.output {
     background: #eef1f4;
     color: #5b6570;
 }
-.steps-bar li.current { background: #2c6cb0; color: #fff; font-weight: 600; }
+.steps-bar li.current { background: var(--accent); color: #fff; font-weight: 600; }
 .steps-bar li.done { background: #d9ecdf; color: #2e6e47; }
 
 .lead { font-size: 1.05rem; line-height: 1.5; max-width: 44rem; }
@@ -294,9 +297,9 @@ pre.output {
     font-weight: 400;
 }
 .setup-form small { font-weight: 400; color: #5b6570; }
-.btn { display: inline-block; padding: 10px 18px; border-radius: 6px; border: 0;
-       font-size: 1rem; cursor: pointer; text-decoration: none; }
-.btn-primary { background: #2c6cb0; color: #fff; }
+.btn { display: inline-block; padding: 10px 18px; border-radius: 10px; border: 0;
+       font-size: 1rem; font-weight: 600; cursor: pointer; text-decoration: none; }
+.btn-primary { background: var(--accent); color: #fff; }
 .btn-secondary { background: #eef1f4; color: #2b333b; }
 /* Later than the shared `.btn:hover` above and equally specific, so a
    destructive button does not turn accent-blue under the finger. */
@@ -308,7 +311,7 @@ pre.output {
 /* ── Setup wizard shell (v2.3) — focused, sidebar-free commissioning ───── */
 .setup-body {
     display: block;
-    background: linear-gradient(180deg, #eef4f9 0%, var(--bg) 240px);
+    background: var(--bg);
     min-height: 100vh;
 }
 
@@ -316,13 +319,26 @@ pre.output {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.9rem 1.25rem;
-    background: var(--sidebar-bg);
-    color: var(--sidebar-fg);
+    padding: 0.85rem 1.25rem;
+    background: #fff;
+    color: var(--fg);
+    border-bottom: 1px solid var(--border);
 }
-.setup-brand { font-weight: 700; font-size: 1.05rem; letter-spacing: 0.01em; }
-.setup-brand span { font-weight: 400; opacity: 0.7; margin-left: 0.4rem; }
-.setup-exit { color: var(--sidebar-fg); opacity: 0.75; font-size: 0.85rem; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.25rem; }
+.site-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+    white-space: nowrap;
+    text-transform: none;
+    margin: 0;
+}
+.site-brand svg { display: block; flex: none; }
+@media (max-width: 480px) { .site-brand { font-size: 15px; } }
+.setup-exit { color: var(--body); opacity: 0.85; font-size: 0.85rem; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.25rem; }
 .setup-exit:hover { opacity: 1; text-decoration: underline; }
 
 .setup-shell {
@@ -359,7 +375,7 @@ pre.output {
     z-index: 0;
 }
 .steps-track li.done:not(:first-child)::before,
-.steps-track li.current:not(:first-child)::before { background: #2c6cb0; }
+.steps-track li.current:not(:first-child)::before { background: var(--accent); }
 .step-dot {
     width: 28px;
     height: 28px;
@@ -376,10 +392,10 @@ pre.output {
     border: 2px solid transparent;
 }
 .steps-track li.current .step-dot {
-    background: #2c6cb0;
+    background: var(--accent);
     color: #fff;
-    border-color: #bcd3ea;
-    box-shadow: 0 0 0 3px rgba(44, 108, 176, 0.15);
+    border-color: #c5e0fb;
+    box-shadow: 0 0 0 3px rgba(45, 140, 240, 0.15);
 }
 .steps-track li.done .step-dot { background: #2e9e5b; color: #fff; }
 .steps-track li.current { color: #1a1a1a; font-weight: 600; }
@@ -406,7 +422,7 @@ pre.output {
 }
 .setup-foot {
     text-align: center;
-    color: #8a94a0;
+    color: var(--muted);
     font-size: 0.8rem;
     margin-top: 1rem;
 }
@@ -449,7 +465,7 @@ pre.output {
     border: 0;
     padding: 0.6rem 0;
     min-height: 44px;
-    color: #2c6cb0;
+    color: var(--accent);
     text-decoration: underline;
     font: inherit;
     cursor: pointer;
@@ -470,10 +486,10 @@ pre.output {
 .btn-xs { padding: 3px 10px; font-size: 0.78rem; margin-top: 0; }
 .btn-ghost {
     background: transparent;
-    color: #2c6cb0;
-    border: 1px solid #bcd3ea;
+    color: var(--accent);
+    border: 1px solid #c5e0fb;
 }
-.btn-ghost:hover { background: #eaf2fa; }
+.btn-ghost:hover { background: #f4f9ff; }
 
 /* Identity blocks — the values an installer must capture */
 .id-block { margin: 0 0 1rem; }
@@ -493,7 +509,8 @@ pre.output {
     border-radius: 8px;
     padding: 0.55rem 0.8rem;
     user-select: all;
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    word-break: normal;
 }
 .unit-id-card {
     padding: 0.9rem 1rem;
@@ -516,7 +533,7 @@ pre.output {
     height: 1.1rem;
     border-radius: 50%;
     border: 0.17rem solid #c9d8e6;
-    border-top-color: #2c6cb0;
+    border-top-color: var(--accent);
     animation: wqm1-spin 1s linear infinite;
     vertical-align: -0.15em;
     margin-right: 0.35rem;
@@ -524,7 +541,7 @@ pre.output {
 @keyframes wqm1-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .qr-detail { margin: 1rem 0 0; }
-.qr-detail summary { cursor: pointer; color: #2c6cb0; font-size: 0.9rem; }
+.qr-detail summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
 
 /* Cloud step how-to */
 .howto {
@@ -576,7 +593,7 @@ pre.output {
 }
 .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
 .bars i { display: block; width: 4px; background: #d5dce3; border-radius: 1px; }
-.bars i.on { background: #2c6cb0; }
+.bars i.on { background: var(--accent); }
 .bars i:nth-child(1) { height: 4px; }
 .bars i:nth-child(2) { height: 7px; }
 .bars i:nth-child(3) { height: 10px; }

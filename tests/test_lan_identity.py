@@ -62,6 +62,10 @@ class TestLanIdentityRecovery:
         assert "Add in BlueSignal Cloud" in status
         assert "/cloud/commissioning/new?register=" in status
         assert "/claim/" not in status
+        assert "BlueSignal XYZ" in status
+        assert 'class="site-brand"' in status
+        assert "fonts.googleapis" not in status
+        assert "BlueSignal <span>WQM-1</span>" not in status
 
 
 class TestLanStationIp:
