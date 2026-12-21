@@ -12,6 +12,13 @@ import pytest
 
 # What `nmcli connection up` prints when the SSID is not in range (NM 1.52).
 NOT_FOUND_UP = "Error: Connection activation failed: The Wi-Fi network could not be found."
+# Bench Pi 4, firmware 2.4.0: join_1 was truncated at 80 chars to
+# "…Connection 'bs-try-…' is not avai…". Likely NM 1.52 wording (the
+# ``because`` clause was not on the card).
+DEVICE_UNAVAILABLE_UP = (
+    "Error: Connection activation failed: Connection 'bs-try-9c73841b' "
+    "is not available on device wlan0 because device is strictly unmanaged"
+)
 
 
 class FakeNm:
@@ -22,6 +29,9 @@ class FakeNm:
         self.station = False
         self.ap = False
         self.join_rc = 0
+        self.join_err = ""
+        self.join_up_script: list[tuple[int, str]] | None = None
+        self.join_up_i = 0
         self.hotspot_rc = 0
         self.hotspot_fails = 0
         self.hotspot_err = "device not ready"
@@ -133,6 +143,8 @@ class FakeNm:
         a = argv[1:] if argv and argv[0] == "nmcli" else argv
         if a[:4] == ["device", "set", "wlan0", "managed"]:
             self.managed = a[4]
+            if a[4] == "yes" and self.iface_state in ("unmanaged", "unavailable"):
+                self.iface_state = "disconnected"
             return 0, "", ""
         if a[:2] == ["connection", "add"]:
             if self.add_rc != 0:
@@ -145,13 +157,24 @@ class FakeNm:
                 }
             return 0, "", ""
         if a[:2] == ["connection", "up"] and len(a) > 2 and a[2] in self.try_profiles:
+            if self.join_up_script is not None:
+                if self.join_up_i < len(self.join_up_script):
+                    script_rc, script_err = self.join_up_script[self.join_up_i]
+                    self.join_up_i += 1
+                else:
+                    script_rc, script_err = self.join_up_script[-1]
+                if script_rc == 0:
+                    self.station = True
+                    return 0, "Connection successfully activated", ""
+                return script_rc, "", script_err
             if self.join_rc == 0:
                 self.station = True
                 return 0, "Connection successfully activated", ""
             return (
                 self.join_rc,
                 "",
-                "Error: Connection activation failed: Secrets were required, but not provided.",
+                self.join_err
+                or "Error: Connection activation failed: Secrets were required, but not provided.",
             )
         if a[:2] == ["connection", "up"] and len(a) > 2 and a[2] in self.saved:
             if self.realistic_scan and a[2] not in self.cache:
@@ -1787,3 +1810,91 @@ class TestTheHotspotComesBackInAboutAMinute:
         )
         assert r["ok"] is False and r["ap_restored"] is True
         assert restored_at and restored_at[0] <= JOIN_BUDGET_S + 1, restored_at
+
+
+class TestDeviceUnavailableJoin:
+    """NetworkManager ``bs-try-* is not available on device`` is its own
+    failure, retried once after handing wlan0 back, never a wrong password
+    and never a 2.4 GHz band retry."""
+
+    def test_not_available_on_device_is_not_a_wrong_password(self):
+        from utils.netctl import _BAND_RETRY_KINDS, _classify_connect_error
+
+        assert _classify_connect_error(DEVICE_UNAVAILABLE_UP) == "device_unavailable"
+        assert (
+            _classify_connect_error(
+                "Error: Connection activation failed: Connection 'bs-try-ab12' is not available"
+            )
+            == "device_unavailable"
+        )
+        assert (
+            _classify_connect_error("Error: Secrets were required, but not provided.")
+            == "wrong_password"
+        )
+        assert _classify_connect_error("Secrets were required") == "wrong_password"
+        assert "device_unavailable" not in _BAND_RETRY_KINDS
+
+    def test_a_first_not_available_is_retried_once_and_can_join(self, nm, monkeypatch):
+        from utils import netctl
+        from utils.netctl import join_network
+
+        monkeypatch.setattr(netctl, "_radio_allows_5ghz", lambda: True)
+        nm.ap = True
+        nm.join_up_script = [(4, DEVICE_UNAVAILABLE_UP), (0, "")]
+        _, clock, sleep = _clock()
+        r = join_network(
+            "PondHouse",
+            "hunter22",
+            ap_ssid="WQM1-0001",
+            ap_passphrase="river-cedar-42",
+            sleep=sleep,
+            clock=clock,
+        )
+        assert r["ok"] is True, r
+        assert r["connected"] is True
+        ups = [c for c in nm.calls if _join_up(c)]
+        assert len(ups) == 2
+        managed_yes = [
+            i
+            for i, c in enumerate(nm.calls)
+            if c[:6] == ["nmcli", "device", "set", "wlan0", "managed", "yes"]
+        ]
+        first_up = _at(nm.calls, _join_up)
+        second_up = first_up + 1 + _at(nm.calls[first_up + 1 :], _join_up)
+        last_managed_between = [i for i in managed_yes if first_up < i < second_up]
+        assert last_managed_between, (first_up, second_up, managed_yes)
+
+    def test_two_not_available_failures_do_not_band_retry_and_drop_the_try_profile(
+        self, nm, monkeypatch
+    ):
+        from utils import netctl
+        from utils.netctl import join_network
+
+        monkeypatch.setattr(netctl, "_radio_allows_5ghz", lambda: True)
+        nm.ap = True
+        nm.join_up_script = [
+            (4, DEVICE_UNAVAILABLE_UP),
+            (4, DEVICE_UNAVAILABLE_UP),
+        ]
+        r = join_network(
+            "PondHouse",
+            "hunter22",
+            ap_ssid="WQM1-0001",
+            ap_passphrase="river-cedar-42",
+            sleep=lambda s: None,
+        )
+        assert r["ok"] is False
+        assert r["ap_restored"] is True
+        assert r["reason"] == "device_unavailable"
+        assert "password" not in (r["message"] or "").lower()
+        assert "not available on device" in (r["error"] or "")
+        ups = [c for c in nm.calls if _join_up(c)]
+        assert len(ups) == 2
+        adds = [c for c in nm.calls if c[1:3] == ["connection", "add"] and "con-name" in c]
+        assert len(adds) == 1
+        deleted = [
+            c[3] for c in nm.calls if c[1:3] == ["connection", "delete"] and c[3] != "wqm1-setup-ap"
+        ]
+        assert deleted and all(name.startswith("bs-try-") for name in deleted)
+        assert "PondHouse" not in deleted
+        assert not nm.try_profiles

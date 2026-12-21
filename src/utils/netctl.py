@@ -77,6 +77,7 @@ import signal
 import socket
 import ssl
 import subprocess  # nosec B404 - fixed argv, no shell, resolved binaries only
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -150,6 +151,16 @@ AP_ATTEMPTS = 3
 AP_RESTORE_S = 45.0
 AP_RESTORE_PAUSE_S = 3.0
 AP_RESTORE_MAX_TRIES = 12
+# After ``_restore_ap`` gives up, keep trying so a failed join cannot leave
+# BlueSignal Setup down until a power cycle (bench Pi 4, firmware 2.4.0:
+# hotspot: down for 13.5 h). Sleeps happen without the radio lock. Each try
+# takes the lock or skips if a join already holds it.
+HOTSPOT_RECOVERY_BACKOFF_S = (5.0, 10.0, 20.0, 40.0)
+# After hostapd lets go, NetworkManager can still report wlan0 unmanaged for
+# a few seconds. Activating a ``bs-try-`` profile in that window is the
+# bench ``not available on device`` failure.
+DEVICE_SETTLE_S = 8.0
+DEVICE_SETTLE_POLL_S = 0.25
 # hostapd on brcmfmac can take several seconds to reach ENABLED on a radio
 # that was a station a moment ago.
 HOSTAPD_WAIT_S = 10.0
@@ -232,6 +243,7 @@ _STATION_FAIL = {
     "no_dhcp": "no address",
     "no_internet": "no internet",
     "no_association": "could not join",
+    "device_unavailable": "radio not ready",
     "invalid_ssid": "invalid network name",
     "captive_sign_in": "sign-in page",
     "no_bluesignal": "no BlueSignal",
@@ -257,9 +269,12 @@ _JOIN_MESSAGES = {
     ),
     "captive_sign_in": CAPTIVE_JOIN_MESSAGE,
     "no_association": (
-        "The unit could not join that network. Check the password and that the router "
-        "is on, then try again."
+        "The unit could not connect to that network. Move it closer to the router and try again."
     ),
+    "device_unavailable": (
+        "The unit's radio was not ready to join that network. Try again in a moment."
+    ),
+    "internal_error": "The unit hit an internal error while joining. Try again.",
     "invalid_ssid": "That network name cannot be used. Pick one from the list.",
     "no_bluesignal": (
         "The unit is on the Wi-Fi but could not reach BlueSignal. If the router asks "
@@ -915,10 +930,17 @@ def _classify_connect_error(text: str) -> str | None:
 
     DHCP and route failures are not decided here: the poll is what tells
     a late lease from a dead router.
+
+    ``device_unavailable`` is NetworkManager refusing to activate the
+    profile on wlan0 (typical wording: "Connection 'bs-try-…' is not
+    available on device wlan0 because …"). That is not a wrong password
+    and not a reason to lock the next try to 2.4 GHz.
     """
     low = (text or "").lower()
     if "secret" in low or "wrong password" in low or "invalid password" in low:
         return "wrong_password"
+    if "not available on device" in low or "is not available" in low:
+        return "device_unavailable"
     if (
         "no network with ssid" in low
         or "ssid not found" in low
@@ -1421,6 +1443,80 @@ def _restore_ap(
     return False
 
 
+def _schedule_hotspot_recovery(
+    had_ap: bool,
+    ap_ssid: str | None,
+    ap_passphrase: str | None,
+    iface: str,
+    sleep: Any,
+) -> None:
+    """Start a backed-off hotspot retry in this process, or no-op in tests.
+
+    Tests inject a fake ``sleep``. They call ``_recover_hotspot`` themselves
+    so join-path assertions (try counts, ``ap_restored``) stay exact.
+    Production ``join_network`` uses ``time.sleep`` and the join service
+    stays up, so the thread outlives the failed join.
+    """
+    if not (had_ap and ap_ssid) or netsim.is_virtual():
+        return
+    if sleep is not time.sleep:
+        return
+    thread = threading.Thread(
+        target=_recover_hotspot,
+        name="wqm1-hotspot-recovery",
+        args=(ap_ssid, ap_passphrase, iface),
+        daemon=True,
+    )
+    thread.start()
+
+
+def _recover_hotspot(
+    ap_ssid: str,
+    ap_passphrase: str | None,
+    iface: str = DEFAULT_WIFI_IFACE,
+    sleep: Any = time.sleep,
+    clock: Any = time.monotonic,
+    backoff: tuple[float, ...] | None = None,
+) -> bool:
+    """Bring BlueSignal Setup back after ``_restore_ap`` gave up.
+
+    Sleeps without the radio lock. Each try takes ``wifi_radio_lock``
+    non-blocking and skips if a join already holds it. Stops when the
+    hotspot is up, the unit is on site Wi-Fi, or the backoff is spent.
+    """
+    waits = backoff if backoff is not None else HOTSPOT_RECOVERY_BACKOFF_S
+    last_error = "not attempted"
+    for attempt, wait_s in enumerate(waits, start=1):
+        sleep(wait_s)
+        with wifi_radio_lock(blocking=False) as held:
+            if not held:
+                logger.warning(
+                    "Hotspot recovery try %d skipped: radio in use",
+                    attempt,
+                )
+                last_error = "wlan0 in use"
+                continue
+            if ap_active(iface):
+                logger.info("Hotspot recovery: setup network already up")
+                return True
+            if _station_ready(iface):
+                logger.info("Hotspot recovery: unit is on the site network")
+                return True
+            restored = _restore_ap(True, ap_ssid, ap_passphrase, iface, sleep, clock)
+            if restored:
+                portal = wait_until_reachable(seconds=3.0, pause=sleep)
+                _publish_station(hotspot="up", ssid=ap_ssid, portal=portal)
+                logger.warning("Setup hotspot back on recovery try %d", attempt)
+                return True
+            last_error = "start_ap failed"
+    logger.error(
+        "Setup hotspot did not come back after %d recovery tries: %s",
+        len(waits),
+        last_error,
+    )
+    return False
+
+
 def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ()) -> None:
     """Write why the hotspot is down onto the boot partition. Never raises."""
     try:
@@ -1572,6 +1668,30 @@ def _associated_to(ssid: str, iface: str) -> bool:
     return _iw_link_ssid(iface) == ssid or associated_ssid(iface) == ssid
 
 
+def _settle_managed_device(
+    iface: str,
+    sleep: Any,
+    clock: Any,
+    deadline: float | None,
+) -> None:
+    """Hand ``iface`` back to NetworkManager and wait until it is disconnected.
+
+    ``start_ap`` sets wlan0 unmanaged; ``stop_ap`` sets managed yes, but
+    brcmfmac can still report unmanaged or unavailable for a few seconds.
+    Activating a ``bs-try-`` profile in that window is the bench failure
+    ``Connection 'bs-try-…' is not available on device wlan0``. Bounded by
+    ``DEVICE_SETTLE_S`` and the join's ``deadline``.
+    """
+    _set_managed(iface, True)
+    cap = clock() + DEVICE_SETTLE_S
+    if deadline is not None:
+        cap = min(cap, deadline)
+    while clock() < cap:
+        if iface_state(iface) == "disconnected":
+            return
+        sleep(DEVICE_SETTLE_POLL_S)
+
+
 def _connect(
     ssid: str,
     password: str | None,
@@ -1625,6 +1745,7 @@ def _connect(
         attempts = [("scan", False), ("rescan", False), ("hidden", True)]
     band_retry_left = _radio_allows_5ghz()
     lock_2g4 = False
+    unmanaged_retried = False
     rc, nm_text, stage = 0, "", attempts[0][0]
     i = 0
     while i < len(attempts):
@@ -1658,6 +1779,29 @@ def _connect(
         if rc == 0:
             return rc, nm_text, stage
         kind = _classify_connect_error(nm_text)
+        if kind == "device_unavailable" and not unmanaged_retried:
+            # AP→STA hand-off: wlan0 is not yet managed/disconnected.
+            # Re-ensure managed, wait for disconnected, retry this profile
+            # once. Not a band retry and not a wrong password.
+            unmanaged_retried = True
+            logger.warning(
+                "Join %s: radio not ready (%s) — handing wlan0 to NetworkManager and retrying once",
+                ssid,
+                nm_text,
+            )
+            _settle_managed_device(iface, sleep, clock, deadline)
+            rc, out, err = _nmcli(
+                "connection",
+                "up",
+                name,
+                "ifname",
+                iface,
+                timeout=max(1.0, left(cap)),
+            )
+            nm_text = _redact_secret(err or out or (f"nmcli rc {rc}" if rc else ""), password)
+            if rc == 0:
+                return rc, nm_text, stage
+            kind = _classify_connect_error(nm_text)
         if band_retry_left and kind in _BAND_RETRY_KINDS:
             band_retry_left = False
             if _associated_to(ssid, iface):
@@ -1875,7 +2019,7 @@ def _join_network_locked(
             profile=try_name,
             clock=clock,
         )
-    if fast in ("wrong_password", "not_found"):
+    if fast in ("wrong_password", "not_found", "device_unavailable"):
         snap = read_iface_net(iface)
         # A stale error string must not undo a link that is actually up.
         if snap.get("ssid") != ssid or not snap.get("usable"):
@@ -2091,6 +2235,11 @@ def _fail_join(
     else:
         _disarm_portal("hotspot down")
         portal = "down: hotspot down"
+        # Immediate restore gave up. The 1-minute guard is a backup; kick it
+        # so a previous failed_at does not wait ten minutes, and schedule a
+        # backed-off retry that skips while a join holds the radio lock.
+        _clear_guard()
+        _schedule_hotspot_recovery(had_ap, ap_ssid, ap_passphrase, iface, sleep)
     _publish_station(
         station=f"fail: {short}",
         hotspot="up" if restored else "down",
@@ -2559,8 +2708,6 @@ def _sigterm_held() -> Any:
     thread, and a process-directed signal can land on another. Python runs
     signal handlers on the main thread only, so off it this does nothing.
     """
-    import threading
-
     if threading.current_thread() is not threading.main_thread():
         yield
         return

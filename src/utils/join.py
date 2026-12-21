@@ -363,15 +363,19 @@ def _run(
         logger.exception("Join %s failed in the background", ssid)
         if not joined:
             restored = _restore_hotspot(ap_ssid, ap_passphrase)
+            if not restored:
+                netctl._schedule_hotspot_recovery(
+                    True, ap_ssid, ap_passphrase, netctl.DEFAULT_WIFI_IFACE, _sleep
+                )
             _write_state(
                 {
                     "state": "failed",
                     "ssid": ssid,
-                    "reason": "no_association",
-                    "message": netctl._join_message("no_association", []),
+                    "reason": "internal_error",
+                    "message": netctl._join_message("internal_error", []),
                     "ap_restored": restored,
                 }
             )
-            _record_attempt(ssid, "no_association", password)
+            _record_attempt(ssid, "internal_error", password)
     finally:
         _release(fd)

@@ -708,6 +708,23 @@ class TestStartJoin:
         _wait_done()
         assert join.state_path().stat().st_mode & 0o777 == 0o600
 
+    def test_an_exception_inside_join_is_internal_error_and_restores_the_hotspot(
+        self, radio, monkeypatch
+    ):
+        restored = []
+
+        def boom(*_a, **_k):
+            raise RuntimeError("nmcli exploded")
+
+        monkeypatch.setattr(netctl, "join_network", boom)
+        monkeypatch.setattr(join, "_restore_hotspot", lambda *a, **k: restored.append(True) or True)
+        join.start_join(HOME, RIGHT)
+        state = _wait_done()
+        assert state["state"] == "failed"
+        assert state["reason"] == "internal_error"
+        assert "password" not in (state.get("message") or "").lower()
+        assert restored == [True]
+
 
 # -- I2: the password goes nowhere --------------------------------------------
 

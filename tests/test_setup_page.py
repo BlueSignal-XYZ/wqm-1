@@ -324,8 +324,18 @@ class TestCopy:
     def test_every_reason_the_join_can_return_has_a_sentence(self):
         from utils.netctl import _STATION_FAIL
 
-        for reason in [*_STATION_FAIL, "interrupted", "no_bluesignal"]:
+        for reason in [*_STATION_FAIL, "interrupted", "no_bluesignal", "internal_error"]:
             assert reason in setup_copy.en, reason
+            assert reason in setup_copy.es, reason
+
+    def test_no_association_does_not_blame_the_password(self):
+        assert "password" not in setup_copy.en["no_association"].lower()
+        assert "contraseña" not in setup_copy.es["no_association"].lower()
+
+    def test_new_join_reasons_do_not_blame_the_password(self):
+        for key in ("device_unavailable", "internal_error"):
+            assert "password" not in setup_copy.en[key].lower(), key
+            assert "contraseña" not in setup_copy.es[key].lower(), key
 
     def test_every_refusal_and_password_code_has_a_sentence(self):
         for key in (
@@ -720,6 +730,11 @@ class TestState:
     def test_an_unknown_reason_reads_as_could_not_join(self, unit):
         self._write(state="failed", ssid="PondHouse", reason="mystery")
         assert captive_portal.state_view()["reason"] == "no_association"
+
+    def test_device_unavailable_and_internal_error_keep_their_codes(self, unit):
+        for reason in ("device_unavailable", "internal_error"):
+            self._write(state="failed", ssid="PondHouse", reason=reason)
+            assert captive_portal.state_view()["reason"] == reason
 
     def test_no_join_yet_is_idle(self, unit):
         assert captive_portal.state_view() == {
