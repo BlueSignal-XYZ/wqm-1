@@ -904,6 +904,21 @@ def _sign_in_verdict() -> str:
         return "unknown"
 
 
+def usable_host_ipv4(addr: str) -> bool:
+    """True for a unicast IPv4 that can be a gateway or DNS server.
+
+    Link-local ``169.254.x``, loopback, ``0.0.0.0``, and multicast are not.
+    A site router may live at ``192.168.4.1`` — that address is only
+    forbidden as *this unit's* station address (see ``usable_ipv4``).
+    """
+    text = (addr or "").split("/", 1)[0].strip()
+    try:
+        ip = ipaddress.IPv4Address(text)
+    except (ValueError, ipaddress.AddressValueError):
+        return False
+    return not (ip.is_link_local or ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+
+
 def usable_ipv4(addr: str) -> bool:
     """True for a DHCP (or static) IPv4 address an installer can reach.
 
@@ -914,13 +929,9 @@ def usable_ipv4(addr: str) -> bool:
     ``Station: ok 192.168.4.1`` after a live join (bench, 2026-12-21).
     """
     text = (addr or "").split("/", 1)[0].strip()
-    try:
-        ip = ipaddress.IPv4Address(text)
-    except (ValueError, ipaddress.AddressValueError):
-        return False
     if text == AP_ADDRESS:
         return False
-    return not (ip.is_link_local or ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+    return usable_host_ipv4(addr)
 
 
 def _is_link_local(addr: str) -> bool:
@@ -1058,7 +1069,7 @@ def read_iface_net(iface: str = DEFAULT_WIFI_IFACE) -> dict[str, Any]:
     if rc3 == 0:
         for line in (dns_out or "").splitlines():
             host = line.strip().split("/", 1)[0]
-            if host and host != "--" and usable_ipv4(host):
+            if host and host != "--" and usable_host_ipv4(host):
                 dns.append(host)
     return {
         "ssid": ssid,
