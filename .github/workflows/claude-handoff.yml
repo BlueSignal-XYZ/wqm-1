@@ -149,8 +149,8 @@ jobs:
         run: |
           set -euo pipefail
           ISSUE=${{ github.event.issue.number }}
-          comments="$(gh api "repos/${{ github.repository }}/issues/${ISSUE}/comments")"
-          labels="$(gh api "repos/${{ github.repository }}/issues/${ISSUE}/labels")"
+          comments="$(gh api --paginate "repos/${{ github.repository }}/issues/${ISSUE}/comments")"
+          labels="$(gh api --paginate "repos/${{ github.repository }}/issues/${ISSUE}/labels")"
           echo "labels=$(echo "$labels" | jq -c 'map(.name)') comments=$(echo "$comments" | jq 'length')"
           plan_ok=0
           ready_ok=0
@@ -167,7 +167,7 @@ jobs:
         if: failure() || cancelled()
         run: |
           gh issue comment ${{ github.event.issue.number }} --body "Claude's plan run did not finish: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Waiting on the Captain."
-          gh issue edit ${{ github.event.issue.number }} --remove-label needs-plan --add-label needs-captain
+          gh issue edit ${{ github.event.issue.number }} --remove-label needs-plan --remove-label plan-ready --add-label needs-captain
 
   review:
     if: github.event_name == 'pull_request_target' && github.event.label.name == 'needs-review'
@@ -279,8 +279,8 @@ jobs:
         run: |
           set -euo pipefail
           PR=${{ github.event.pull_request.number }}
-          comments="$(gh api "repos/${{ github.repository }}/issues/${PR}/comments")"
-          labels="$(gh api "repos/${{ github.repository }}/issues/${PR}/labels")"
+          comments="$(gh api --paginate "repos/${{ github.repository }}/issues/${PR}/comments")"
+          labels="$(gh api --paginate "repos/${{ github.repository }}/issues/${PR}/labels")"
           echo "labels=$(echo "$labels" | jq -c 'map(.name)') comments=$(echo "$comments" | jq 'length')"
           review_ok=0
           verdict_ok=0
@@ -297,4 +297,4 @@ jobs:
         if: failure() || cancelled()
         run: |
           gh pr comment ${{ github.event.pull_request.number }} --body "Claude's review run did not finish: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Waiting on the Captain."
-          gh pr edit ${{ github.event.pull_request.number }} --remove-label needs-review --add-label needs-captain
+          gh pr edit ${{ github.event.pull_request.number }} --remove-label needs-review --remove-label review-passed --remove-label changes-requested --add-label needs-captain

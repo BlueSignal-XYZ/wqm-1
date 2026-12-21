@@ -58,10 +58,18 @@ def test_review_uses_the_base_branch_workflow_and_only_reads_the_pr():
 
 
 def test_a_failed_run_hands_back_to_the_captain():
-    for job, waiting in (("plan", "needs-plan"), ("review", "needs-review")):
-        last = DOC["jobs"][job]["steps"][-1]
-        assert last["if"] == "failure() || cancelled()"
-        assert f"--remove-label {waiting} --add-label needs-captain" in last["run"]
+    plan_fail = DOC["jobs"]["plan"]["steps"][-1]
+    assert plan_fail["if"] == "failure() || cancelled()"
+    assert (
+        "--remove-label needs-plan --remove-label plan-ready --add-label needs-captain"
+        in plan_fail["run"]
+    )
+    review_fail = DOC["jobs"]["review"]["steps"][-1]
+    assert review_fail["if"] == "failure() || cancelled()"
+    assert (
+        "--remove-label needs-review --remove-label review-passed "
+        "--remove-label changes-requested --add-label needs-captain"
+    ) in review_fail["run"]
 
 
 def test_each_job_runs_only_for_its_own_label():
@@ -110,12 +118,14 @@ def test_a_green_run_without_a_comment_still_fails():
     assert "(?m)^## Plan" in plan_check["run"]
     assert "plan-ready" in plan_check["run"]
     assert "needs-plan" in plan_check["run"]
+    assert "gh api --paginate" in plan_check["run"]
     review_steps = DOC["jobs"]["review"]["steps"]
     review_name = "Fail if the review did not land"
     review_check = next(s for s in review_steps if s.get("name") == review_name)
     assert "(?m)^## Review" in review_check["run"]
     assert "review-passed" in review_check["run"]
     assert "changes-requested" in review_check["run"]
+    assert "gh api --paginate" in review_check["run"]
 
 
 def test_checkout_keeps_the_token_out_of_git_config():
