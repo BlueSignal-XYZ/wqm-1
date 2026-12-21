@@ -62,7 +62,7 @@ class TestSetupWhenFirmwareIsAbsent:
         resp = client.get("/setup/identity")
         assert resp.status_code == 200
         page = resp.data.decode()
-        assert "Device ID" in page
+        assert "Unit ID" in page
         assert "Internal Server Error" not in page
         assert "BS-WQM1-" in page or "WQM-" in page
 

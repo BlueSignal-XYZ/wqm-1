@@ -10,7 +10,9 @@ page itself:
 
 * ``GET /`` and ``GET /setup/``: the Wi-Fi page. One HTML document with its
   CSS and JS inline, no external request, English or Spanish from
-  ``Accept-Language``. Every sentence is in ``utils.setup_copy``.
+  ``Accept-Language``. Every sentence is in ``utils.setup_copy``. The Unit
+  ID, a Copy ID control, and a BlueSignal Cloud claim link stay on the page
+  through the connecting/handoff panel.
 * ``GET /api/networks``: the cached scan (``netctl.read_scan_cache``).
 * ``POST /api/rescan``: refresh that cache without dropping the setup
   network.
@@ -402,6 +404,19 @@ border-top-color:#0b5cad;animation:spin 1s linear infinite}
 #ho-now:empty{display:none}
 #handover ol{margin:.6rem 0 0;padding-left:1.2rem}
 #handover li{margin:.35rem 0}
+.unit-card{margin:0 0 1.1rem;padding:1rem 1.05rem;border-radius:.6rem;
+background:#fff;border:1px solid #d3dde6}
+.unit-card .id-label{font-size:.75rem;font-weight:650;letter-spacing:.08em;
+text-transform:uppercase;color:#3b5266;margin:0 0 .35rem}
+.unit-card .id-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.unit-card .id-value{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;
+background:#f4f7fa;border:1px solid #d3dde6;border-radius:.5rem;padding:.55rem .7rem;
+user-select:all;overflow-wrap:anywhere;flex:1}
+#copy-id{background:#e3eaf0;color:#14202b;font-weight:650;padding:.55rem .85rem;
+min-height:2.5rem}
+#cloud-link{display:block;text-align:center;text-decoration:none;background:#0b5cad;
+color:#fff;font-weight:650;padding:.8rem 1rem;border-radius:.6rem;margin:.85rem 0 0}
+.unit-card .muted{margin:.55rem 0 0}
 [hidden]{display:none!important}
 """
 
@@ -581,6 +596,37 @@ document.getElementById("form").addEventListener("submit",function(ev){
 });
 load().then(poll);
 setInterval(poll,%(poll_ms)d);
+var copyBtn=document.getElementById("copy-id");
+if(copyBtn){
+  var copyWas=copyBtn.textContent;
+  function copyDone(ok){
+    copyBtn.textContent=ok?C.copied:C.copy_failed;
+    setTimeout(function(){copyBtn.textContent=copyWas;},2000);
+  }
+  function copyLegacy(text){
+    var ta=document.createElement("textarea");
+    ta.value=text;
+    ta.setAttribute("readonly","");
+    ta.style.position="fixed";
+    ta.style.opacity="0";
+    var host=document.body||document.documentElement;
+    if(!host){return false;}
+    host.appendChild(ta);
+    ta.select();
+    var ok=false;
+    try{ok=document.execCommand("copy");}catch(err){ok=false;}
+    if(ta.parentNode){ta.parentNode.removeChild(ta);}
+    return ok;
+  }
+  copyBtn.addEventListener("click",function(){
+    var text=copyBtn.getAttribute("data-copy")||"";
+    var clip=typeof navigator!=="undefined"&&navigator.clipboard&&window.isSecureContext;
+    if(clip){
+      navigator.clipboard.writeText(text).then(function(){copyDone(true);},
+        function(){copyDone(copyLegacy(text));});
+    }else{copyDone(copyLegacy(text));}
+  });
+}
 })();
 """
 
@@ -603,20 +649,32 @@ def _script_json(value: Any) -> str:
     )
 
 
-def render_page(lang: str = "en") -> bytes:
+def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     """The Wi-Fi page in ``lang``. One document, nothing external (I7).
 
-    The page never names the unit (spec section 2: Cloud finds the unit).
+    The Unit ID is on the page (and stays on the connecting/handoff panel)
+    so the installer can copy it before the setup network drops. The Cloud
+    claim link is a user tap after the phone is back on the internet, not a
+    fetch from this page.
     """
     from utils import setup_copy
+    from utils.identity import cloud_claim_url, get_device_id
 
     if lang not in setup_copy.LANGUAGES:
         lang = "en"
-    cached = _PAGE_CACHE.get(lang)
+    if device_id is None:
+        try:
+            device_id = get_device_id()
+        except Exception:  # noqa: BLE001 — the Wi-Fi form still has to render
+            device_id = "BS-WQM1-unknown"
+    cache_key = f"{lang}:{device_id}"
+    cached = _PAGE_CACHE.get(cache_key)
     if cached is not None:
         return cached
     c = setup_copy.LANGUAGES[lang]
     e = {key: html.escape(value, quote=True) for key, value in c.items()}
+    unit = html.escape(device_id, quote=True)
+    claim = html.escape(cloud_claim_url(device_id), quote=True)
     script = _PAGE_JS % {
         "poll_ms": POLL_MS,
         "poll_timeout_ms": POLL_TIMEOUT_MS,
@@ -635,6 +693,15 @@ def render_page(lang: str = "en") -> bytes:
 <main>
 <div class="brand">{_BRAND_SVG}BlueSignal</div>
 <h1>{e["title"]}</h1>
+<section id="unit-card" class="unit-card">
+<div class="id-label">{e["unit_id"]}</div>
+<div class="id-row">
+<code id="unit-id" class="id-value">{unit}</code>
+<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
+</div>
+<p class="muted">{e["cloud_note"]}</p>
+<a id="cloud-link" href="{claim}">{e["cloud_register"]}</a>
+</section>
 <div id="intro">
 <p>{e["lead"]}</p>
 <p class="muted">{e["stay_connected"]}</p>
@@ -680,7 +747,7 @@ def render_page(lang: str = "en") -> bytes:
 </html>
 """
     body = page.encode("utf-8")
-    _PAGE_CACHE[lang] = body
+    _PAGE_CACHE[cache_key] = body
     return body
 
 

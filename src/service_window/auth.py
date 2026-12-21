@@ -54,6 +54,17 @@ def service_window_closed() -> ResponseReturnValue:
     return _CLOSED_BODY, 403, {"Content-Type": "text/html; charset=utf-8"}
 
 
+def window_is_open() -> bool:
+    """True when this request may see the full Service Window.
+
+    The bench SSH tunnel (loopback) and the test-only flag. A phone on the
+    home LAN never qualifies: configuration stays in BlueSignal Cloud.
+    """
+    if _on_the_unit():
+        return True
+    return bool(current_app.config.get("TESTING") and current_app.config.get("TEST_OPEN_WINDOW"))
+
+
 def login_required(f: Callable[..., Any]) -> Callable[..., Any]:
     """Hotspot setup pages are open, and every page is open on the unit
     itself (the bench SSH tunnel). Everything else is refused.
@@ -66,9 +77,7 @@ def login_required(f: Callable[..., Any]) -> Callable[..., Any]:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         if _wifi_setup_on_hotspot():
             return f(*args, **kwargs)
-        if _on_the_unit():
-            return f(*args, **kwargs)
-        if current_app.config.get("TESTING") and current_app.config.get("TEST_OPEN_WINDOW"):
+        if window_is_open():
             return f(*args, **kwargs)
         return service_window_closed()
 

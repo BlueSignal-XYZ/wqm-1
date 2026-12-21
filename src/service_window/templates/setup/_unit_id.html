@@ -1,0 +1,13 @@
+{# Unit ID + Copy ID + Cloud claim link. Shown on every setup page so the
+   installer still has the ID on the connecting/handoff screen. #}
+<div class="id-block unit-id-card" id="unit-card">
+    <div class="id-label">Unit ID</div>
+    <div class="id-row">
+        <code class="id-value" id="unit-id">{{ identity.device_id }}</code>
+        <button type="button" class="btn btn-ghost" id="copy-id" data-copy="{{ identity.device_id }}">Copy ID</button>
+    </div>
+    <p class="skip-note">Copy this ID before the setup network drops. After your phone is back on the internet, open BlueSignal Cloud to finish.</p>
+    <div class="setup-actions">
+        <a class="btn btn-primary btn-block" id="cloud-link" href="{{ cloud_claim_url }}" rel="noopener">Register in BlueSignal Cloud</a>
+    </div>
+</div>

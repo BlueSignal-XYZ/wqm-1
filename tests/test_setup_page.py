@@ -278,15 +278,28 @@ class TestNoReload:
         page = _parse(lang)
         assert page.links == []
         for target in page.srcs:
+            if target.startswith("https://cloud.bluesignal.xyz/claim/"):
+                continue
             assert not target.startswith(("http:", "https:", "//")), target
         code = "\n".join(page.scripts)
         assert re.search(r"fetch\(\s*\"https?:", code) is None
 
-    def test_the_page_does_not_name_the_unit(self, lang):
-        body = captive_portal.render_page(lang)
-        assert b"WQM" not in body
-        assert b"BS-WQM1" not in body
-        assert b"192.168.4.1" not in body
+    def test_the_page_shows_the_unit_id_and_a_cloud_link(self, lang):
+        from utils.identity import cloud_claim_url, get_device_id
+
+        device_id = get_device_id()
+        body = captive_portal.render_page(lang, device_id=device_id).decode("utf-8")
+        assert 'id="unit-id"' in body
+        assert device_id in body
+        assert 'id="copy-id"' in body
+        assert 'data-copy="' + device_id + '"' in body
+        assert cloud_claim_url(device_id) in body
+        assert 'id="cloud-link"' in body
+        assert b"192.168.4.1" not in body.encode()
+        # The Cloud link is a user tap after the phone has internet, not a
+        # fetch the page makes while it is on the setup network.
+        assert "fetch(" in "\n".join(_parse(lang).scripts)
+        assert 'fetch("https://' not in "\n".join(_parse(lang).scripts)
 
 
 class TestHeaders:

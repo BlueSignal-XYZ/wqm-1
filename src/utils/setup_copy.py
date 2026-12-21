@@ -20,6 +20,15 @@ en: dict[str, str] = {
     "title": "Set up Wi-Fi",
     "lead": "Pick the home Wi-Fi and type its password.",
     "stay_connected": "If your phone asks, tap Keep or Stay connected.",
+    "unit_id": "Unit ID",
+    "copy_id": "Copy ID",
+    "copied": "Copied",
+    "copy_failed": "Select the ID and copy it",
+    "cloud_register": "Register in BlueSignal Cloud",
+    "cloud_note": (
+        "Copy this ID before you tap Connect. After your phone is back on "
+        "the internet, open BlueSignal Cloud to finish."
+    ),
     "networks": "Wi-Fi networks",
     "other": "Other network (type its name)",
     "name_label": "Network name",
@@ -119,6 +128,15 @@ es: dict[str, str] = {
     "title": "Configurar el Wi-Fi",
     "lead": "Elija el Wi-Fi de la casa y escriba su contraseña.",
     "stay_connected": "Si su teléfono pregunta, toque Mantener o Seguir conectado.",
+    "unit_id": "ID de la unidad",
+    "copy_id": "Copiar ID",
+    "copied": "Copiado",
+    "copy_failed": "Seleccione el ID y cópielo",
+    "cloud_register": "Registrar en BlueSignal Cloud",
+    "cloud_note": (
+        "Copie este ID antes de tocar Conectar. Cuando su teléfono vuelva a "
+        "tener internet, abra BlueSignal Cloud para terminar."
+    ),
     "networks": "Redes Wi-Fi",
     "other": "Otra red (escriba su nombre)",
     "name_label": "Nombre de la red",

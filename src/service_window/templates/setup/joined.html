@@ -14,8 +14,10 @@ at {{ ip }}{% endif %}. It registers itself with BlueSignal Cloud — no key pas
 {% endif %}
 <div class="next-step">
     <div class="next-step-title">Next: finish in BlueSignal Cloud</div>
-    <p>Scan the label on the box, or open the unit in Cloud. The owner, the probes
-    that are fitted, thresholds and alerts are all set there.</p>
+    <p>Copy the Unit ID above, then open BlueSignal Cloud on a phone that has
+    internet. The owner, the probes that are fitted, thresholds and alerts are
+    all set there.</p>
+    <p><a class="btn btn-primary" href="{{ cloud_claim_url }}" rel="noopener">Register in BlueSignal Cloud</a></p>
 </div>
 {% if forgotten %}
 <p class="skip-note">The unit forgot {{ forgotten|join(', ') }} and will only look for

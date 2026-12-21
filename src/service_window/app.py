@@ -183,10 +183,24 @@ def create_app(config: dict | None = None, config_path: str | None = None) -> Fl
     def _force_setup():  # type: ignore[reportUnusedFunction]
         from flask import redirect, request
 
-        allowed = ("/setup", "/login", "/logout", "/static", "/provision/qr.svg", *PROBE_PATHS)
+        from service_window.auth import window_is_open
+
+        allowed = (
+            "/setup",
+            "/login",
+            "/logout",
+            "/static",
+            "/status",
+            "/provision/qr.svg",
+            *PROBE_PATHS,
+        )
         if request.path.startswith(allowed):
             return None
         if needs_setup(app.config):
+            # LAN recovery: / is the read-only Unit ID page, not the wizard
+            # (the wizard is 403 on the home network).
+            if request.path == "/" and not window_is_open():
+                return None
             return redirect("/setup/")
         return None
 

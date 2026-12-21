@@ -40,7 +40,6 @@ _LAN_CLOSED_PATHS = (
     "/setup/network",
     "/setup/sensors",
     "/setup/done",
-    "/",
     "/settings/",
     "/login",
 )
@@ -99,6 +98,24 @@ class TestLanHasNoLogin:
             response = client.get(path)
             assert response.status_code == 403, path
             _no_pin_form(response)
+
+    def test_lan_home_is_the_unit_id_page(self, tmp_path, mock_hardware, monkeypatch):
+        from utils.identity import cloud_claim_url, get_device_id
+
+        client, _app = _client(tmp_path, mock_hardware, monkeypatch, on_hotspot=False)
+        home = client.get("/")
+        status = client.get("/status")
+        assert home.status_code == 200
+        assert status.status_code == 200
+        for response in (home, status):
+            body = response.get_data(as_text=True)
+            assert get_device_id() in body
+            assert "Copy ID" in body
+            assert cloud_claim_url(get_device_id()) in body
+            assert "<form" not in body.lower()
+            _no_pin_form(response)
+        setup = client.get("/setup/")
+        assert setup.status_code == 403
 
     def test_lan_login_does_not_accept_a_pin(self, tmp_path, mock_hardware, monkeypatch):
         client, _app = _client(tmp_path, mock_hardware, monkeypatch, on_hotspot=False)

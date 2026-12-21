@@ -181,6 +181,7 @@ async function main() {
   await connect(p);
   check(p.el("form").hidden === true, "the form is hidden after Connect");
   check(p.el("intro").hidden === true, "and so is the pick-a-network intro");
+  check(p.el("unit-card").hidden === false, "the Unit ID stays on the connecting screen");
   check(p.el("handover").hidden === false, "the handover panel shows");
   check(p.el("ho-title").textContent === fmt(C.handover_title, SSID), "the panel names the network");
   check(p.el("ho-now").textContent === "", "the title says it all while still on the hotspot");

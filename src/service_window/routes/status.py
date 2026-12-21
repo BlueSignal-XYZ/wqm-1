@@ -1,13 +1,20 @@
-"""Dashboard / status page — plain-language traffic lights first, numbers second."""
+"""Dashboard / status page — plain-language traffic lights first, numbers second.
+
+``GET /`` on the bench tunnel is the full dashboard. On the home LAN it is a
+read-only Unit ID page: no local sign-in, no configuration. ``GET /status``
+is that identity page for every caller.
+"""
 
 import platform
 import time
 
 from flask import Blueprint, current_app, render_template
 
+from cloud.register import registration_view
 from control.irrigation_hold import status_line
+from diagnostics.boot_status import read_published_status
 from service_window import read_firmware_version
-from service_window.auth import login_required
+from service_window.auth import window_is_open
 from service_window.cmd_client import send_command
 from service_window.config_editor import read_config
 from service_window.db_reader import DBReader
@@ -20,15 +27,73 @@ from service_window.health import (
     system_cards,
     worst_status,
 )
+from utils.identity import cloud_claim_url, get_device_id, mdns_name
+from utils.netinfo import wifi_status
 
 status_bp = Blueprint("status", __name__)
 
 _START_TIME = time.monotonic()
 
 
+def _lan_identity() -> str:
+    """Read-only Unit ID, LAN address, and cloud-registration status.
+
+    No secrets, no forms, no control. An installer on the home Wi-Fi can
+    confirm the unit is up and copy its ID after the setup hotspot has
+    dropped.
+    """
+    try:
+        device_id = get_device_id()
+    except Exception:  # noqa: BLE001 — the page must still render
+        device_id = "BS-WQM1-unknown"
+    try:
+        wifi = wifi_status()
+    except Exception:  # noqa: BLE001
+        wifi = {}
+    pending = 0
+    try:
+        pending = DBReader(current_app.config["DB_PATH"]).get_pending_count()
+    except Exception:  # noqa: BLE001
+        pending = 0
+    published = read_published_status()
+    station = published.get("station") or ""
+    online = bool(wifi.get("ip") or (station.startswith("ok")))
+    return render_template(
+        "status_lan.html",
+        device_id=device_id,
+        cloud_claim_url=cloud_claim_url(device_id),
+        mdns_name=mdns_name(device_id),
+        hostname=platform.node(),
+        wifi_ssid=wifi.get("ssid") or "",
+        wifi_ip=wifi.get("ip") or "",
+        station=station,
+        online=online,
+        registration=registration_view(),
+        pending=pending,
+        setup_completed=bool(
+            (read_config(current_app.config["CONFIG_PATH"]).get("service_window") or {}).get(
+                "setup_completed"
+            )
+        ),
+        fw_version=read_firmware_version(),
+    )
+
+
+@status_bp.route("/status")
+@status_bp.route("/status/")
+def lan_status() -> str:
+    """Unauthenticated identity page for a phone on the site LAN."""
+    return _lan_identity()
+
+
 @status_bp.route("/")
-@login_required
 def index() -> str:
+    if not window_is_open():
+        return _lan_identity()
+    return _dashboard()
+
+
+def _dashboard() -> str:
     db = DBReader(current_app.config["DB_PATH"])
     try:
         readings = db.get_readings(limit=30)

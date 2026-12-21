@@ -22,7 +22,12 @@ the firmware half and what still has to be proved on a real Pi.
    *Join and finish* completes setup on the unit only after the checks
    below. Other saved Wi-Fi, including the shop network, is forgotten,
    setup is recorded, and the firmware restarts.
-5. Scan the **box label QR**, which opens the claim page in BlueSignal Cloud.
+5. Copy the **Unit ID** on the setup page (it stays visible while the unit
+   joins). After the phone is back on the internet, open BlueSignal Cloud
+   (`https://cloud.bluesignal.xyz/claim/<Unit ID>`). The box label still
+   works; the page no longer depends on scanning a QR. If the Unit ID was
+   missed, open `http://<pi-ip>:8080/` or `http://wqm1-xxxx.local:8080/status`
+   on the home Wi-Fi — that page is read-only identity, not local sign-in.
 
 The page tells the installer, before Join is tapped, that the setup network
 will drop. It comes back within about a minute if the join does not succeed,

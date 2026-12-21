@@ -495,6 +495,20 @@ pre.output {
     user-select: all;
     word-break: break-all;
 }
+.unit-id-card {
+    padding: 0.9rem 1rem;
+    background: #f7fbff;
+    border: 1px solid #c5d8ec;
+    border-radius: 10px;
+}
+.unit-id-card .id-row { flex-wrap: nowrap; align-items: flex-start; }
+.unit-id-card .id-value {
+    flex: 1;
+    min-width: 0;
+    word-break: normal;
+    overflow-wrap: anywhere;
+}
+.btn-block { width: 100%; text-align: center; }
 .qr-detail { margin: 1rem 0 0; }
 .qr-detail summary { cursor: pointer; color: #2c6cb0; font-size: 0.9rem; }
 

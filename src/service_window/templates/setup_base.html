@@ -13,7 +13,6 @@
 <body class="setup-body">
     <header class="setup-topbar">
         <div class="setup-brand">BlueSignal <span>WQM-1 setup</span></div>
-        <a class="setup-exit" href="{{ url_for('auth.logout') }}">Log out</a>
     </header>
 
     <main class="setup-shell">
@@ -43,6 +42,9 @@
         <section class="setup-card">
             {% if firmware_starting %}
             <div class="flash info" id="firmware-starting">The unit is still starting. Checking sensors… Keep this page open.</div>
+            {% endif %}
+            {% if identity is defined and identity.device_id %}
+            {% include "setup/_unit_id.html" %}
             {% endif %}
             {% block content %}{% endblock %}
         </section>

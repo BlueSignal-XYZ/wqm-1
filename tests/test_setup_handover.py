@@ -94,6 +94,9 @@ def test_the_panel_says_what_happens_next(lang):
     for key in ("handover_off", "handover_back", "handover_joined"):
         assert c[key] in page or c[key].replace("'", "&#x27;") in page, key
     assert 'id="handover" hidden' in page
+    assert 'id="unit-card"' in page
+    assert 'id="copy-id"' in page
+    assert 'id="cloud-link"' in page
 
 
 def test_no_sentence_sends_anyone_to_the_lights():
