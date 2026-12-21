@@ -12,6 +12,12 @@ from __future__ import annotations
 from utils.netctl import _run as _REAL_RUN  # before conftest blocks the shell
 
 TIMEOUT_UP = "Error: Connection activation failed: (7) Timeout was reached."
+# Likely NetworkManager 1.52 wording for the bench ``bs-try-* is not avai…``
+# line. The card cut it at 80 characters; this is the full sentence.
+DEVICE_UNAVAILABLE_UP = (
+    "Error: Connection activation failed: Connection 'bs-try-9c73841b' "
+    "is not available on device wlan0 because device is strictly unmanaged"
+)
 
 
 class TestTheCardSaysWhyAJoinFailed:
@@ -23,6 +29,18 @@ class TestTheCardSaysWhyAJoinFailed:
         record_join_attempt("SpectrumSetup-9206", "no_association", detail=TIMEOUT_UP)
         line = next(ln for ln in status.read_text().splitlines() if ln.startswith("join_1:"))
         assert line.endswith(f"SpectrumSetup-9206 no_association - {TIMEOUT_UP}")
+
+    def test_not_available_on_device_keeps_the_because_clause(self, tmp_path, monkeypatch):
+        from diagnostics.boot_status import JOIN_DETAIL_MAX, record_join_attempt
+
+        status = tmp_path / "boot" / "wqm1-status.txt"
+        monkeypatch.setenv("WQM1_STATUS_FILE", str(status))
+        record_join_attempt("PondHouse", "device_unavailable", detail=DEVICE_UNAVAILABLE_UP)
+        line = next(ln for ln in status.read_text().splitlines() if ln.startswith("join_1:"))
+        assert "device_unavailable" in line
+        assert "not available on device wlan0 because device is strictly unmanaged" in line
+        assert "..." not in line
+        assert len(DEVICE_UNAVAILABLE_UP) < JOIN_DETAIL_MAX
 
     def test_the_words_are_cut_to_one_short_line(self, tmp_path, monkeypatch):
         from diagnostics.boot_status import JOIN_DETAIL_MAX, record_join_attempt
@@ -46,6 +64,19 @@ class TestTheCardSaysWhyAJoinFailed:
         )
         text = status.read_text()
         assert "hunter22" not in text
+
+    def test_a_long_nm_line_still_drops_the_typed_password(self, tmp_path, monkeypatch):
+        from diagnostics.boot_status import record_join_attempt
+
+        status = tmp_path / "boot" / "wqm1-status.txt"
+        monkeypatch.setenv("WQM1_STATUS_FILE", str(status))
+        secret = "hunter22secret"
+        detail = f"{DEVICE_UNAVAILABLE_UP} (tried {secret})"
+        record_join_attempt("PondHouse", "device_unavailable", secret=secret, detail=detail)
+        text = status.read_text()
+        assert secret not in text
+        assert "not available on device" in text
+        assert "[redacted]" in text
 
     def test_words_that_look_like_a_secret_are_dropped(self):
         from diagnostics.boot_status import join_detail

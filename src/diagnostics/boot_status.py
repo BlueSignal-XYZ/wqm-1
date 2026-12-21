@@ -817,8 +817,10 @@ def write_boot_status(
     return text
 
 
-# NetworkManager's own words after the reason, cut to this many characters.
-JOIN_DETAIL_MAX = 80
+# NetworkManager's own words after the reason. 80 chars cut the bench
+# ``bs-try-… is not available on device`` line at ``is not avai…``; 240
+# keeps the ``because`` clause. Still one line per attempt.
+JOIN_DETAIL_MAX = 240
 
 
 def join_detail(detail: str | None, secret: str | None = None) -> str:

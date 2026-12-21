@@ -285,14 +285,26 @@ def _record_attempt(
         logger.error("Could not record the join attempt: %s", e)
 
 
-def _restore_hotspot(ap_ssid: str | None, ap_passphrase: str | None) -> bool:
+def _restore_hotspot(
+    ap_ssid: str | None,
+    ap_passphrase: str | None,
+    *,
+    secrets_to_hide: tuple[str | None, ...] = (),
+) -> bool:
     """After an exception escaped the join, put the setup network back."""
     if not ap_ssid:
         return False
     try:
         if netctl.ap_active():
             return True
-        return netctl._restore_ap(True, ap_ssid, ap_passphrase, netctl.DEFAULT_WIFI_IFACE, _sleep)
+        return netctl._restore_ap(
+            True,
+            ap_ssid,
+            ap_passphrase,
+            netctl.DEFAULT_WIFI_IFACE,
+            _sleep,
+            secrets_to_hide=secrets_to_hide,
+        )
     except Exception:  # noqa: BLE001 - logged; the state still says failed
         logger.exception("Could not bring the setup network back after a join error")
         return False
@@ -309,10 +321,12 @@ def _run(
     on_joined: Callable[[dict[str, Any]], None] | None,
 ) -> None:
     joined = False
+    had_ap = False
     try:
         _sleep(START_DELAY_S)
         if ap_ssid is None:
             ap_ssid, ap_passphrase = netctl.ap_credentials()
+        had_ap = netctl.ap_active()
 
         def _early(pending: dict[str, Any]) -> None:
             # Before the setup network comes back, so the page has the reason
@@ -362,16 +376,26 @@ def _run(
     except Exception:
         logger.exception("Join %s failed in the background", ssid)
         if not joined:
-            restored = _restore_hotspot(ap_ssid, ap_passphrase)
+            netctl._remember_join_secret(password)
+            restored = _restore_hotspot(ap_ssid, ap_passphrase, secrets_to_hide=(password,))
+            if not restored:
+                netctl._retry_hotspot(
+                    had_ap or netctl._join_had_ap(),
+                    ap_ssid,
+                    ap_passphrase,
+                    netctl.DEFAULT_WIFI_IFACE,
+                    _sleep,
+                    secrets_to_hide=(password,),
+                )
             _write_state(
                 {
                     "state": "failed",
                     "ssid": ssid,
-                    "reason": "no_association",
-                    "message": netctl._join_message("no_association", []),
+                    "reason": "internal_error",
+                    "message": netctl._join_message("internal_error", []),
                     "ap_restored": restored,
                 }
             )
-            _record_attempt(ssid, "no_association", password)
+            _record_attempt(ssid, "internal_error", password)
     finally:
         _release(fd)

@@ -8,8 +8,9 @@ C7, D3–D7). Customer-facing words go past AIR and MARKET before the Captain
 merges a change here.
 
 Reason codes are the ``utils.netctl._STATION_FAIL`` kinds plus
-``no_bluesignal`` and ``interrupted``. The page shows the sentence for the
-phone's language; it never builds a sentence from parts it was not given.
+``no_bluesignal``, ``interrupted`` and ``internal_error``. The page shows
+the sentence for the phone's language; it never builds a sentence from
+parts it was not given.
 """
 
 from __future__ import annotations
@@ -94,7 +95,13 @@ en: dict[str, str] = {
         "Your router didn't give the unit an address. Restart the router or check its device limit."
     ),
     "no_internet": "The unit joined, but the router isn't connected to the internet.",
-    "no_association": "The unit couldn't join that network. Check the password and try again.",
+    "no_association": (
+        "The unit couldn't connect to that network. Move it closer to the router and try again."
+    ),
+    "device_unavailable": (
+        "The unit's radio wasn't ready to join that network. Try again in a moment."
+    ),
+    "internal_error": "The unit hit an internal error while joining. Try again.",
     "invalid_ssid": "That network name can't be used. Pick one from the list.",
     "captive_sign_in": "This network needs a sign-in page the unit can't do.",
     "no_bluesignal": (
@@ -199,8 +206,13 @@ es: dict[str, str] = {
     ),
     "no_internet": "La unidad se conectó, pero el router no tiene internet.",
     "no_association": (
-        "La unidad no pudo conectarse a esa red. Revise la contraseña e intente otra vez."
+        "La unidad no pudo conectarse a esa red. Acérquela al router e intente otra vez."
     ),
+    "device_unavailable": (
+        "La radio de la unidad no estaba lista para unirse a esa red. "
+        "Intente otra vez en un momento."
+    ),
+    "internal_error": "La unidad tuvo un error interno al conectarse. Intente otra vez.",
     "invalid_ssid": "Ese nombre de red no se puede usar. Elija una de la lista.",
     "captive_sign_in": "Esta red pide iniciar sesión en una página y la unidad no puede.",
     "no_bluesignal": (

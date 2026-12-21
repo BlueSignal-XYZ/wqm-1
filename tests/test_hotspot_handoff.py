@@ -385,3 +385,304 @@ class TestTheGuardIsInstalled:
 
         monkeypatch.setattr(netctl, "guard_hotspot", boom)
         assert mod.guard() == 0
+
+
+class TestHotspotRecoversAfterRestoreGivesUp:
+    """``_restore_ap`` is bounded at ~45 s. A join that still cannot raise
+    BlueSignal Setup must keep trying without holding the radio lock
+    across the wait, so a later Connect is not blocked."""
+
+    def test_recovery_brings_the_hotspot_up_after_restore_gives_up(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        scheduled = []
+        monkeypatch.setattr(
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
+        )
+        nm.ap = True
+        nm.join_rc = 4
+        nm.hotspot_rc = 1
+        r = _failed_join(netctl, clock)
+        assert r["ap_restored"] is False
+        assert clue.exists()
+        assert "hunter22" not in clue.read_text(encoding="utf-8")
+        assert scheduled, "a failed restore must schedule the follow-up retry"
+        assert scheduled[0][1].get("secrets_to_hide") == ("hunter22",)
+        assert not netctl.guard_state_path().exists()
+        first_tries = len(_hostapd_starts(nm))
+        nm.hotspot_rc = 0
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+            )
+            is True
+        )
+        assert nm.ap is True
+        assert len(_hostapd_starts(nm)) == first_tries + 1
+
+    def test_recovery_skips_while_a_join_holds_the_radio(self, nm, clock, tmp_path):
+        from utils import netctl
+
+        path = netctl.wifi_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            assert (
+                netctl._recover_hotspot(
+                    "BlueSignal Setup",
+                    None,
+                    sleep=clock.sleep,
+                    clock=clock,
+                    backoff=(1.0, 1.0),
+                )
+                is False
+            )
+        finally:
+            os.close(fd)
+        assert not _hostapd_starts(nm)
+
+    def test_a_skipped_try_does_not_spend_the_backoff(self, nm, clock):
+        from utils import netctl
+
+        path = netctl.wifi_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        closed = False
+
+        def sleep_then_unlock(s):
+            nonlocal closed
+            clock.sleep(s)
+            if not closed:
+                os.close(fd)
+                closed = True
+
+        nm.hotspot_rc = 0
+        try:
+            assert (
+                netctl._recover_hotspot(
+                    "BlueSignal Setup",
+                    None,
+                    sleep=sleep_then_unlock,
+                    clock=clock,
+                    backoff=(1.0, 1.0),
+                )
+                is True
+            )
+        finally:
+            if not closed:
+                os.close(fd)
+        assert _hostapd_starts(nm)
+
+    def test_a_slow_restore_does_not_drop_later_backoff_tries(self, nm, clock, monkeypatch):
+        from utils import netctl
+
+        restores = []
+
+        def slow_restore(*_a, **_k):
+            restores.append(clock.now)
+            clock.sleep(netctl.AP_RESTORE_S)
+            return False
+
+        monkeypatch.setattr(netctl, "_restore_ap", slow_restore)
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0, 1.0, 1.0, 1.0),
+            )
+            is False
+        )
+        assert len(restores) == 4
+
+    def test_recovery_still_restores_after_a_join_outlives_the_backoff(self, nm, clock):
+        from utils import netctl
+
+        path = netctl.wifi_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        closed = False
+
+        def sleep_then_unlock(s):
+            nonlocal closed
+            clock.sleep(s)
+            if clock.now >= 3 and not closed:
+                os.close(fd)
+                closed = True
+
+        nm.hotspot_rc = 0
+        try:
+            assert (
+                netctl._recover_hotspot(
+                    "BlueSignal Setup",
+                    None,
+                    sleep=sleep_then_unlock,
+                    clock=clock,
+                    backoff=(1.0,),
+                    skip_budget=5.0,
+                )
+                is True
+            )
+        finally:
+            if not closed:
+                os.close(fd)
+        assert _hostapd_starts(nm)
+
+    def test_a_failed_join_that_never_had_the_hotspot_does_not_reset_the_guard(
+        self, nm, clock, monkeypatch
+    ):
+        from utils import netctl
+
+        scheduled = []
+        monkeypatch.setattr(
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
+        )
+        netctl.guard_state_path().write_text('{"since": 10.0, "failed_at": 20.0}', encoding="utf-8")
+        nm.ap = False
+        nm.join_rc = 4
+        r = _failed_join(netctl, clock)
+        assert r["ap_restored"] is False
+        assert scheduled == []
+        assert netctl._read_guard() == {"since": 10.0, "failed_at": 20.0}
+
+    def test_a_failed_restore_clears_the_guard_fail_backoff(self, nm, clock, monkeypatch, tmp_path):
+        from utils import netctl
+
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(tmp_path / "boot" / "wqm1-apfail.txt"))
+        monkeypatch.setattr(netctl, "_schedule_hotspot_recovery", lambda *a, **k: None)
+        path = netctl.guard_state_path()
+        path.write_text('{"since": 10.0, "failed_at": 20.0}', encoding="utf-8")
+        nm.ap = True
+        nm.join_rc = 4
+        nm.hotspot_rc = 1
+        assert _failed_join(netctl, clock)["ap_restored"] is False
+        assert not path.exists()
+
+    def test_a_failed_recovery_restore_still_redacts_the_typed_password(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": "NM: device (wlan0): tried psk hunter22secret\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=("hunter22secret",),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert "hunter22secret" not in text
+        assert "[redacted]" in text
+
+    def test_a_later_join_password_is_redacted_from_an_earlier_recovery(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        """Recovery started with the first join's password; a second join
+        can fail while that thread is still skipping, and its PSK can land
+        in NetworkManager's journal as ``tried psk …``."""
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        later = "laterpass99"
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": f"NM: device (wlan0): tried psk {later}\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        netctl._remember_join_secret("firstpass1")
+        netctl._remember_join_secret(later)
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=("firstpass1",),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert later not in text
+        assert "firstpass1" not in text
+        assert "[redacted]" in text
+
+    def test_a_shorter_password_does_not_split_a_longer_secret(
+        self, nm, clock, monkeypatch, tmp_path
+    ):
+        from utils import netctl
+
+        clue = tmp_path / "boot" / "wqm1-apfail.txt"
+        monkeypatch.setenv("WQM1_APFAIL_FILE", str(clue))
+        short = "hunter22"
+        longer = "hunter22secret"
+        lines = {
+            "wqm1-setup-hostapd.service": "hostapd: nl80211: Could not configure driver mode\n",
+            "NetworkManager.service": f"NM: device (wlan0): tried psk {longer}\n",
+        }
+        monkeypatch.setattr(netctl, "_journal_for_clue", lambda unit, n: lines[unit])
+        netctl._remember_join_secret(short)
+        netctl._remember_join_secret(longer)
+        nm.hotspot_rc = 1
+        nm.hotspot_err = "Job for wqm1-setup-hostapd.service failed."
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+                secrets_to_hide=(short,),
+            )
+            is False
+        )
+        text = clue.read_text(encoding="utf-8")
+        assert longer not in text
+        assert short not in text
+        assert "secret" not in text
+        assert "[redacted]" in text
+
+    def test_recovery_stops_if_the_hotspot_is_already_up(self, nm, clock):
+        from utils import captive_portal, netctl
+
+        nm.ap = True
+        captive_portal.arm_portal()
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0,),
+            )
+            is True
+        )
+        assert not _hostapd_starts(nm)

@@ -186,6 +186,19 @@ class TestDualBandRadiosTryTheTwoPointFourSide:
         _failed_join(netctl, clock)
         assert len(_try_ups(nm)) == 1
 
+    def test_not_available_on_device_is_not_a_band_retry(self, nm, bands, clock):
+        from tests.test_netctl import DEVICE_UNAVAILABLE_UP
+        from utils import netctl
+
+        bands("2.4", "5")
+        nm.ap = True
+        nm.join_rc = 4
+        nm.join_err = DEVICE_UNAVAILABLE_UP
+        r = _failed_join(netctl, clock)
+        assert r["reason"] == "device_unavailable"
+        assert len(_try_ups(nm)) == 2
+        assert len(_try_adds(nm)) == 1
+
     def test_a_2_4_only_radio_never_makes_the_extra_try(self, nm, bands, clock):
         from utils import netctl
 
