@@ -11,7 +11,7 @@ name: Claude handoff
 #
 # Claude here can read the repo and write comments and labels. It cannot
 # push, approve, merge or deploy: contents is read-only and the tool list
-# below names only gh comment/label/read commands. A label set by this
+# below names only read, comment and label tools. A label set by this
 # workflow's token does not start another workflow, so the two jobs cannot
 # trigger each other in a loop.
 #
@@ -22,6 +22,18 @@ name: Claude handoff
 #
 # Auth: CLAUDE_CODE_OAUTH_TOKEN only (from `claude setup-token`, draws on
 # the Claude subscription). No paid-API fallback: a missing token fails the run.
+#
+# Agent-mode (prompt) runs of claude-code-action@v1 do not post Claude's
+# final text as an issue comment. The model has to call a comment tool.
+# On wqm-1#204 (Actions run 50800619786) the job exited green after 6
+# permission denials, 0 comments, and no label swap, because:
+#   - LS is a first-class inspect tool and was not on the allow-list
+#   - GitHub MCP comment/label tools were not allowed, so the MCP server
+#     was never started; long comments via Write/cat were denied too
+#   - show_full_output defaulted off, so the log hid which tools were denied
+#   - the failure-reporting step only runs on failure()/cancelled()
+# The allow-list, show_full_output, denial summary, and post-run checks
+# below close that path. GitHub masks workflow secrets in the log.
 
 on:
   issues:
@@ -64,13 +76,21 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           allowed_bots: 'cursor'
+          # Full SDK JSON, including permission_denials[]. GitHub masks
+          # secrets; do not print env. The next step also lists denials.
+          show_full_output: true
           claude_args: >-
-            --allowedTools "Read,Grep,Glob,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(git log:*),Bash(git show:*)"
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,LS,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(git log:*),Bash(git show:*),mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__add_issue_comment,mcp__github__update_issue"
           prompt: |
             You are the planner on the BlueSignal AI staff. A Grok bot has asked
             for a plan on issue #${{ github.event.issue.number }} in ${{ github.repository }}.
             Read AGENTS.md and CLAUDE.md first, then the issue (gh issue view
-            ${{ github.event.issue.number }} --comments), then the code it touches.
+            ${{ github.event.issue.number }} --comments, or mcp__github__get_issue plus
+            mcp__github__get_issue_comments), then the code it touches.
+
+            Inspect the checkout with Read, Grep, Glob and LS only. Do not Bash
+            ls, cat, find, grep or write files. Do not change any file. Do not open a PR.
 
             Post ONE comment on the issue, starting with the line "## Plan", that a
             builder can follow without asking anything:
@@ -82,8 +102,66 @@ jobs:
             6. Out of scope.
             7. Questions for the Captain, only if something is genuinely his call.
 
-            Do not change any file. Do not open a PR. When the comment is posted,
-            run: gh issue edit ${{ github.event.issue.number }} --remove-label needs-plan --add-label plan-ready
+            Your final assistant text is NOT posted on the issue. You must call
+            a comment tool. Use mcp__github__add_issue_comment, or:
+            gh issue comment ${{ github.event.issue.number }} --body-file -
+            with the plan on stdin (the command must start with gh issue comment).
+
+            When the comment is posted, run:
+            gh issue edit ${{ github.event.issue.number }} --remove-label needs-plan --add-label plan-ready
+            or mcp__github__update_issue with those labels. Do not close the issue.
+
+      - name: Surface Claude tool denials
+        if: always()
+        run: |
+          file="${RUNNER_TEMP}/claude-execution-output.json"
+          if [ ! -f "$file" ]; then
+            echo "::warning::Claude execution log not found at $file"
+            exit 0
+          fi
+          jq -r '
+            ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
+            | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
+            | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
+            | "Claude result: \($result | @json)",
+              "Registered tools: \($tools | join(", "))",
+              (if ($denials | length) == 0 then
+                "Permission denials: none"
+              else
+                "Permission denials (\($denials | length)):",
+                ($denials[] |
+                  "  - \(.tool_name)" + (
+                    if .tool_input.command then " command=\(.tool_input.command)"
+                    elif .tool_input.file_path then " path=\(.tool_input.file_path)"
+                    elif .tool_input.path then " path=\(.tool_input.path)"
+                    else ""
+                    end
+                  )
+                )
+              end)
+          ' "$file"
+          count="$(jq '[.[] | select(.type=="result") | .permission_denials // []] | add // [] | length' "$file")"
+          if [ "$count" != "0" ]; then
+            echo "::warning::Claude reported ${count} permission denial(s). Names are listed above."
+          fi
+
+      - name: Fail if the plan did not land
+        run: |
+          set -euo pipefail
+          ISSUE=${{ github.event.issue.number }}
+          comments="$(gh api "repos/${{ github.repository }}/issues/${ISSUE}/comments")"
+          labels="$(gh api "repos/${{ github.repository }}/issues/${ISSUE}/labels")"
+          echo "labels=$(echo "$labels" | jq -c 'map(.name)') comments=$(echo "$comments" | jq 'length')"
+          plan_ok=0
+          ready_ok=0
+          waiting_ok=0
+          echo "$comments" | jq -e '[.[] | select(.body | test("(?m)^## Plan"))] | length > 0' >/dev/null || plan_ok=1
+          echo "$labels" | jq -e 'map(.name) | index("plan-ready") != null' >/dev/null || ready_ok=1
+          echo "$labels" | jq -e 'map(.name) | index("needs-plan") | not' >/dev/null || waiting_ok=1
+          if [ "$plan_ok" -ne 0 ] || [ "$ready_ok" -ne 0 ] || [ "$waiting_ok" -ne 0 ]; then
+            echo "::error::needs-plan run finished without a ## Plan comment and plan-ready label (needs-plan still set, or the comment is missing). Claude's step can exit green after permission denials; this check is what fails the job."
+            exit 1
+          fi
 
       - name: Tell the bots the plan run failed
         if: failure() || cancelled()
@@ -123,12 +201,17 @@ jobs:
           allowed_bots: 'cursor,dependabot,renovate'
           additional_permissions: |
             actions: read
+          show_full_output: true
           claude_args: >-
-            --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*)"
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,LS,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),mcp__github__get_pull_request,mcp__github__get_pull_request_diff,mcp__github__get_pull_request_files,mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__add_issue_comment,mcp__github__update_pull_request"
           prompt: |
             You are the reviewer on the BlueSignal AI staff. Review PR
             #${{ github.event.pull_request.number }} in ${{ github.repository }} before
             the Captain merges it. Read AGENTS.md and CLAUDE.md first.
+
+            Inspect the checkout with Read, Grep, Glob and LS only. Do not Bash
+            ls, cat, find or grep. Never approve, merge, push or change files.
 
             Find the plan: the PR body links an issue ("Plan: #N", "Closes #N" or
             "Fixes #N"); read that issue's "## Plan" comment. No plan means say so
@@ -147,10 +230,68 @@ jobs:
             "Not verified: ..." naming what you could not check, then exactly one of:
             "Verdict: ready for the Captain" or "Verdict: changes needed".
 
-            Never approve, merge, push or change files. When the comment is posted, run:
+            Your final assistant text is NOT posted on the PR. You must call a
+            comment tool. Use mcp__github__add_issue_comment, or:
+            gh pr comment ${{ github.event.pull_request.number }} --body-file -
+            with the review on stdin (the command must start with gh pr comment).
+
+            When the comment is posted, run:
             gh pr edit ${{ github.event.pull_request.number }} --remove-label needs-review --remove-label changes-requested --add-label review-passed
             or, if changes are needed:
             gh pr edit ${{ github.event.pull_request.number }} --remove-label needs-review --remove-label review-passed --add-label changes-requested
+            mcp__github__update_pull_request may set those labels. Do not merge.
+
+      - name: Surface Claude tool denials
+        if: always()
+        run: |
+          file="${RUNNER_TEMP}/claude-execution-output.json"
+          if [ ! -f "$file" ]; then
+            echo "::warning::Claude execution log not found at $file"
+            exit 0
+          fi
+          jq -r '
+            ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
+            | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
+            | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
+            | "Claude result: \($result | @json)",
+              "Registered tools: \($tools | join(", "))",
+              (if ($denials | length) == 0 then
+                "Permission denials: none"
+              else
+                "Permission denials (\($denials | length)):",
+                ($denials[] |
+                  "  - \(.tool_name)" + (
+                    if .tool_input.command then " command=\(.tool_input.command)"
+                    elif .tool_input.file_path then " path=\(.tool_input.file_path)"
+                    elif .tool_input.path then " path=\(.tool_input.path)"
+                    else ""
+                    end
+                  )
+                )
+              end)
+          ' "$file"
+          count="$(jq '[.[] | select(.type=="result") | .permission_denials // []] | add // [] | length' "$file")"
+          if [ "$count" != "0" ]; then
+            echo "::warning::Claude reported ${count} permission denial(s). Names are listed above."
+          fi
+
+      - name: Fail if the review did not land
+        run: |
+          set -euo pipefail
+          PR=${{ github.event.pull_request.number }}
+          comments="$(gh api "repos/${{ github.repository }}/issues/${PR}/comments")"
+          labels="$(gh api "repos/${{ github.repository }}/issues/${PR}/labels")"
+          echo "labels=$(echo "$labels" | jq -c 'map(.name)') comments=$(echo "$comments" | jq 'length')"
+          review_ok=0
+          verdict_ok=0
+          waiting_ok=0
+          echo "$comments" | jq -e '[.[] | select(.body | test("(?m)^## Review"))] | length > 0' >/dev/null || review_ok=1
+          echo "$labels" | jq -e 'map(.name) | (index("review-passed") != null) != (index("changes-requested") != null)' >/dev/null || verdict_ok=1
+          echo "$labels" | jq -e 'map(.name) | index("needs-review") | not' >/dev/null || waiting_ok=1
+          if [ "$review_ok" -ne 0 ] || [ "$verdict_ok" -ne 0 ] || [ "$waiting_ok" -ne 0 ]; then
+            echo "::error::needs-review run finished without a ## Review comment and exactly one of review-passed or changes-requested. Claude's step can exit green after permission denials; this check is what fails the job."
+            exit 1
+          fi
 
       - name: Tell the bots the review run failed
         if: failure() || cancelled()

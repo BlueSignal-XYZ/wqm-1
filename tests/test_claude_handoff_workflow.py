@@ -21,16 +21,23 @@ DOC = yaml.safe_load(SRC)
 ON = DOC.get("on", DOC.get(True))
 # The exact allow-lists. A blocklist missed `Bash(git checkout:*)` (review of
 # marketplace #1449); comparing the whole string makes any new tool a visible
-# edit to this file.
+# edit to this file. LS and the GitHub MCP comment/label tools are required:
+# claude-code-action@v1 agent mode does not post the model's final text, and
+# run 50800619786 on wqm-1#204 exited green after 6 hidden permission denials.
 PLAN_TOOLS = (
-    "Read,Grep,Glob,Bash(gh issue view:*),Bash(gh issue comment:*),"
-    "Bash(gh issue edit:*),Bash(git log:*),Bash(git show:*)"
+    "Read,Grep,Glob,LS,Bash(gh issue view:*),Bash(gh issue comment:*),"
+    "Bash(gh issue edit:*),Bash(git log:*),Bash(git show:*),"
+    "mcp__github__get_issue,mcp__github__get_issue_comments,"
+    "mcp__github__add_issue_comment,mcp__github__update_issue"
 )
 REVIEW_TOOLS = (
-    "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),"
+    "Read,Grep,Glob,LS,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),"
     "Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh issue view:*),"
     "Bash(gh run view:*),Bash(gh run list:*),Bash(git log:*),Bash(git show:*),"
-    "Bash(git diff:*)"
+    "Bash(git diff:*),mcp__github__get_pull_request,"
+    "mcp__github__get_pull_request_diff,mcp__github__get_pull_request_files,"
+    "mcp__github__get_issue,mcp__github__get_issue_comments,"
+    "mcp__github__add_issue_comment,mcp__github__update_pull_request"
 )
 
 
@@ -67,6 +74,48 @@ def test_can_never_write_code():
         assert job["permissions"]["contents"] == "read"
     tools = re.findall(r'--allowedTools "([^"]+)"', SRC)
     assert tools == [PLAN_TOOLS, REVIEW_TOOLS]
+    joined = ",".join(tools)
+    for banned in (
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Bash(git checkout:*)",
+        "Bash(git push:*)",
+        "Bash(git commit:*)",
+        "mcp__github__merge_pull_request",
+        "mcp__github__create_pull_request",
+        "mcp__github__push_files",
+    ):
+        assert banned not in joined.split(",")
+
+
+def test_claude_output_and_denials_are_visible():
+    for job in DOC["jobs"].values():
+        action = next(
+            s
+            for s in job["steps"]
+            if str(s.get("uses", "")).startswith("anthropics/claude-code-action")
+        )
+        assert action["with"]["show_full_output"] is True
+        assert "--permission-mode default" in action["with"]["claude_args"]
+        surface = next(s for s in job["steps"] if s.get("name") == "Surface Claude tool denials")
+        assert surface["if"] == "always()"
+        assert "permission_denials" in surface["run"]
+
+
+def test_a_green_run_without_a_comment_still_fails():
+    plan_steps = DOC["jobs"]["plan"]["steps"]
+    plan_check = next(s for s in plan_steps if s.get("name") == "Fail if the plan did not land")
+    assert "(?m)^## Plan" in plan_check["run"]
+    assert "plan-ready" in plan_check["run"]
+    assert "needs-plan" in plan_check["run"]
+    review_steps = DOC["jobs"]["review"]["steps"]
+    review_name = "Fail if the review did not land"
+    review_check = next(s for s in review_steps if s.get("name") == review_name)
+    assert "(?m)^## Review" in review_check["run"]
+    assert "review-passed" in review_check["run"]
+    assert "changes-requested" in review_check["run"]
 
 
 def test_checkout_keeps_the_token_out_of_git_config():
