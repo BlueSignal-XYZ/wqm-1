@@ -119,11 +119,8 @@ jobs:
           fi
           jq -r '
             def clip:
-              if . == null then empty
-              else
-                (. | tostring) as $s
-                | if ($s | length) > 120 then $s[0:120] + "…" else $s end
-              end;
+              (. // "") | tostring
+              | if length > 120 then .[0:120] + "…" else . end;
             ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
             | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
             | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
@@ -262,11 +259,8 @@ jobs:
           fi
           jq -r '
             def clip:
-              if . == null then empty
-              else
-                (. | tostring) as $s
-                | if ($s | length) > 120 then $s[0:120] + "…" else $s end
-              end;
+              (. // "") | tostring
+              | if length > 120 then .[0:120] + "…" else . end;
             ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
             | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
             | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
