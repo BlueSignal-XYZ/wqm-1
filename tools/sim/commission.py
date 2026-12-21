@@ -543,23 +543,33 @@ def prepare_unit(sim: Path, sc: Scenario) -> None:
     shutil.chown(sim / "state", SIM_USER, SIM_USER)
     os.chmod(sim, 0o755)
     os.chmod(sim / "run", 0o755)
-    ensure_unprivileged_can_read()
+    stage_unprivileged_tree(sim)
 
 
-def ensure_unprivileged_can_read() -> None:
-    """The portal runs as ``wqm1sim``. GitHub-hosted checkouts are often 0700,
-    so that user cannot open ``tools/sim/unit.py`` or ``src/``."""
-    for top in (REPO, REPO / "src", REPO / "tools", HERE):
-        with contextlib.suppress(OSError):
-            os.chmod(top, 0o755)
-    for top in (REPO / "src", HERE):
-        for dirpath, _dirnames, filenames in os.walk(top):
-            with contextlib.suppress(OSError):
-                os.chmod(dirpath, 0o755)
-            for name in filenames:
-                path = Path(dirpath) / name
-                with contextlib.suppress(OSError):
-                    os.chmod(path, path.stat().st_mode | 0o644)
+def stage_unprivileged_tree(sim: Path) -> Path:
+    """Copy ``src/`` and ``unit.py`` into the sim dir (0755 under /run).
+
+    The portal runs as ``wqm1sim``. GitHub-hosted checkouts *and their
+    parents* are often 0700, so that user cannot open the workspace copy
+    of ``tools/sim/unit.py`` even after chmod on the repo itself.
+    ``unit.py`` resolves the repo as ``parents[2]``, so the copy keeps
+    ``tree/src`` and ``tree/tools/sim/unit.py``.
+    """
+    tree = sim / "tree"
+    shutil.rmtree(tree, ignore_errors=True)
+    shutil.copytree(
+        REPO / "src",
+        tree / "src",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".mypy_cache"),
+    )
+    dest = tree / "tools" / "sim"
+    dest.mkdir(parents=True)
+    shutil.copy2(HERE / "unit.py", dest / "unit.py")
+    for dirpath, _dirnames, filenames in os.walk(tree):
+        os.chmod(dirpath, 0o755)
+        for name in filenames:
+            os.chmod(Path(dirpath) / name, 0o644)
+    return tree
 
 
 def wait_join_socket(sim: Path, timeout: float = 10) -> None:
@@ -589,10 +599,13 @@ def start_unit(sim: Path, sc: Scenario) -> list[subprocess.Popen[bytes]]:
     ).returncode  # fmt: skip
     if rc != 0:
         raise RuntimeError("The unit could not raise its hotspot; see unit.log")
+    tree = sim / "tree"
+    portal_unit = str(tree / "tools" / "sim" / "unit.py")
+    portal_env = {**env, "PYTHONPATH": str(tree / "src")}
     portal = subprocess.Popen(
         ["ip", "netns", "exec", UNIT, "setpriv", f"--reuid={SIM_USER}", f"--regid={SIM_USER}",
-         "--init-groups", py, unit, "portal"],
-        env=env, stdout=out, stderr=out, start_new_session=True,
+         "--init-groups", py, portal_unit, "portal"],
+        env=portal_env, stdout=out, stderr=out, start_new_session=True,
     )  # fmt: skip
     time.sleep(0.4)
     if portal.poll() is not None:

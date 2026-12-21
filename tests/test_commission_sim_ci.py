@@ -127,24 +127,26 @@ def test_board_and_radio_agree():
             assert sc.radio == "dual", sc.name
 
 
-def test_ensure_unprivileged_can_read_opens_a_0700_checkout(tmp_path, monkeypatch):
+def test_stage_unprivileged_tree_is_world_readable(tmp_path, monkeypatch):
     commission = _load_commission()
     repo = tmp_path / "repo"
     src = repo / "src" / "utils"
     here = repo / "tools" / "sim"
     src.mkdir(parents=True)
     here.mkdir(parents=True)
-    unit = here / "unit.py"
-    unit.write_text("print(1)\n")
+    (here / "unit.py").write_text("print(1)\n")
     (src / "captive_portal.py").write_text("x = 1\n")
     os.chmod(repo, 0o700)
-    os.chmod(unit, 0o600)
     monkeypatch.setattr(commission, "REPO", repo)
     monkeypatch.setattr(commission, "HERE", here)
-    commission.ensure_unprivileged_can_read()
-    assert repo.stat().st_mode & stat.S_IXOTH
-    assert unit.stat().st_mode & stat.S_IROTH
-    assert (src / "captive_portal.py").stat().st_mode & stat.S_IROTH
+    sim = tmp_path / "sim"
+    sim.mkdir()
+    tree = commission.stage_unprivileged_tree(sim)
+    copied = tree / "tools" / "sim" / "unit.py"
+    assert copied.is_file()
+    assert copied.stat().st_mode & stat.S_IROTH
+    assert (tree / "src" / "utils" / "captive_portal.py").stat().st_mode & stat.S_IROTH
+    assert tree.stat().st_mode & stat.S_IXOTH
 
 
 def test_preflight_fails_loudly_without_root(monkeypatch):
