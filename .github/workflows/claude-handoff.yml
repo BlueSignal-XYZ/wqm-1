@@ -30,10 +30,11 @@ name: Claude handoff
 #   - LS is a first-class inspect tool and was not on the allow-list
 #   - GitHub MCP comment/label tools were not allowed, so the MCP server
 #     was never started; long comments via Write/cat were denied too
-#   - show_full_output defaulted off, so the log hid which tools were denied
+#   - the default log hid which tools were denied. show_full_output dumps
+#     every SDK tool result into public Actions logs, so it stays off; the
+#     step after Claude prints only denial names and clipped commands
 #   - the failure-reporting step only runs on failure()/cancelled()
-# The allow-list, show_full_output, denial summary, and post-run checks
-# below close that path. GitHub masks workflow secrets in the log.
+# The allow-list, denial summary, and post-run checks below close that path.
 
 on:
   issues:
@@ -76,9 +77,6 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           allowed_bots: 'cursor'
-          # Full SDK JSON, including permission_denials[]. GitHub masks
-          # secrets; do not print env. The next step also lists denials.
-          show_full_output: true
           claude_args: >-
             --permission-mode default
             --allowedTools "Read,Grep,Glob,LS,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(git log:*),Bash(git show:*),mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__add_issue_comment,mcp__github__update_issue"
@@ -120,6 +118,12 @@ jobs:
             exit 0
           fi
           jq -r '
+            def clip:
+              if . == null then empty
+              else
+                (. | tostring) as $s
+                | if ($s | length) > 120 then $s[0:120] + "…" else $s end
+              end;
             ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
             | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
             | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
@@ -131,9 +135,9 @@ jobs:
                 "Permission denials (\($denials | length)):",
                 ($denials[] |
                   "  - \(.tool_name)" + (
-                    if .tool_input.command then " command=\(.tool_input.command)"
-                    elif .tool_input.file_path then " path=\(.tool_input.file_path)"
-                    elif .tool_input.path then " path=\(.tool_input.path)"
+                    if .tool_input.command then " command=\(.tool_input.command | clip)"
+                    elif .tool_input.file_path then " path=\(.tool_input.file_path | clip)"
+                    elif .tool_input.path then " path=\(.tool_input.path | clip)"
                     else ""
                     end
                   )
@@ -209,7 +213,6 @@ jobs:
           allowed_bots: 'cursor,dependabot,renovate'
           additional_permissions: |
             actions: read
-          show_full_output: true
           claude_args: >-
             --permission-mode default
             --allowedTools "Read,Grep,Glob,LS,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),mcp__github__get_pull_request,mcp__github__get_pull_request_diff,mcp__github__get_pull_request_files,mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__add_issue_comment,mcp__github__update_pull_request"
@@ -258,6 +261,12 @@ jobs:
             exit 0
           fi
           jq -r '
+            def clip:
+              if . == null then empty
+              else
+                (. | tostring) as $s
+                | if ($s | length) > 120 then $s[0:120] + "…" else $s end
+              end;
             ([.[] | select(.type=="system" and .subtype=="init") | .tools // []] | first // []) as $tools
             | ([.[] | select(.type=="result") | .permission_denials // []] | add // []) as $denials
             | ([.[] | select(.type=="result") | {subtype, is_error, num_turns, duration_ms}] | first // {}) as $result
@@ -269,9 +278,9 @@ jobs:
                 "Permission denials (\($denials | length)):",
                 ($denials[] |
                   "  - \(.tool_name)" + (
-                    if .tool_input.command then " command=\(.tool_input.command)"
-                    elif .tool_input.file_path then " path=\(.tool_input.file_path)"
-                    elif .tool_input.path then " path=\(.tool_input.path)"
+                    if .tool_input.command then " command=\(.tool_input.command | clip)"
+                    elif .tool_input.file_path then " path=\(.tool_input.file_path | clip)"
+                    elif .tool_input.path then " path=\(.tool_input.path | clip)"
                     else ""
                     end
                   )

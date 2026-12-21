@@ -105,11 +105,12 @@ def test_claude_output_and_denials_are_visible():
             for s in job["steps"]
             if str(s.get("uses", "")).startswith("anthropics/claude-code-action")
         )
-        assert action["with"]["show_full_output"] is True
+        assert "show_full_output" not in action.get("with", {})
         assert "--permission-mode default" in action["with"]["claude_args"]
         surface = next(s for s in job["steps"] if s.get("name") == "Surface Claude tool denials")
         assert surface["if"] == "always()"
         assert "permission_denials" in surface["run"]
+    assert "show_full_output: true" not in SRC
 
 
 def test_a_green_run_without_a_comment_still_fails():
