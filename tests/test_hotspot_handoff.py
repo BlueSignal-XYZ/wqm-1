@@ -483,6 +483,63 @@ class TestHotspotRecoversAfterRestoreGivesUp:
                 os.close(fd)
         assert _hostapd_starts(nm)
 
+    def test_a_slow_restore_does_not_drop_later_backoff_tries(self, nm, clock, monkeypatch):
+        from utils import netctl
+
+        restores = []
+
+        def slow_restore(*_a, **_k):
+            restores.append(clock.now)
+            clock.sleep(netctl.AP_RESTORE_S)
+            return False
+
+        monkeypatch.setattr(netctl, "_restore_ap", slow_restore)
+        assert (
+            netctl._recover_hotspot(
+                "BlueSignal Setup",
+                None,
+                sleep=clock.sleep,
+                clock=clock,
+                backoff=(1.0, 1.0, 1.0, 1.0),
+            )
+            is False
+        )
+        assert len(restores) == 4
+
+    def test_recovery_still_restores_after_a_join_outlives_the_backoff(self, nm, clock):
+        from utils import netctl
+
+        path = netctl.wifi_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        closed = False
+
+        def sleep_then_unlock(s):
+            nonlocal closed
+            clock.sleep(s)
+            if clock.now >= 3 and not closed:
+                os.close(fd)
+                closed = True
+
+        nm.hotspot_rc = 0
+        try:
+            assert (
+                netctl._recover_hotspot(
+                    "BlueSignal Setup",
+                    None,
+                    sleep=sleep_then_unlock,
+                    clock=clock,
+                    backoff=(1.0,),
+                    skip_budget=5.0,
+                )
+                is True
+            )
+        finally:
+            if not closed:
+                os.close(fd)
+        assert _hostapd_starts(nm)
+
     def test_a_failed_join_that_never_had_the_hotspot_does_not_reset_the_guard(
         self, nm, clock, monkeypatch
     ):

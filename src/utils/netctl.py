@@ -186,10 +186,10 @@ JOIN_BUDGET_S = 55.0
 # later backoff steps so a join that finishes is noticed without spending a
 # restore slot.
 HOTSPOT_RECOVERY_SKIP_S = 5.0
-# Wall-clock bound for ``_recover_hotspot``. The backoff sum is the restore
-# tries; the extra is a concurrent join plus a guard restore that can hold
-# the lock while those tries wait.
-HOTSPOT_RECOVERY_BUDGET_S = sum(HOTSPOT_RECOVERY_BACKOFF_S) + JOIN_BUDGET_S + AP_RESTORE_S
+# How long recovery will wait for the radio lock before giving up. Restore
+# time is not counted: a slow ``_restore_ap`` must not drop later backoff
+# tries. Long enough for one join plus a guard restore that holds wlan0.
+HOTSPOT_RECOVERY_SKIP_BUDGET_S = JOIN_BUDGET_S + AP_RESTORE_S
 # A connect that NetworkManager reported as done late in the budget still gets
 # this long to show its address.
 ADDRESS_GRACE_S = 10.0
@@ -1518,28 +1518,34 @@ def _recover_hotspot(
     backoff: tuple[float, ...] | None = None,
     *,
     secrets_to_hide: tuple[str | None, ...] = (),
+    skip_budget: float | None = None,
 ) -> bool:
     """Bring BlueSignal Setup back after ``_restore_ap`` gave up.
 
     Sleeps without the radio lock. Each restore try takes ``wifi_radio_lock``
     non-blocking and skips if a join already holds it. A skip does not
     spend a backoff slot, so recovery still runs after the lock is free.
-    Stops when the hotspot is up, the unit is on site Wi-Fi, the restore
-    backoff is spent, or the wall-clock budget is spent.
-    ``secrets_to_hide`` is passed to ``_restore_ap`` so a failed recovery
-    cannot overwrite ``wqm1-apfail.txt`` with the site Wi-Fi password.
+    Skip waiting is bounded separately; time spent inside ``_restore_ap``
+    does not drop later backoff tries. Stops when the hotspot is up, the
+    unit is on site Wi-Fi, the restore backoff is spent, or skip waiting
+    is spent. ``secrets_to_hide`` is passed to ``_restore_ap`` so a failed
+    recovery cannot overwrite ``wqm1-apfail.txt`` with the site Wi-Fi
+    password.
     """
     waits = backoff if backoff is not None else HOTSPOT_RECOVERY_BACKOFF_S
-    # Tests pass a short ``backoff``; keep their bound to that tuple.
-    budget = sum(waits) if backoff is not None else HOTSPOT_RECOVERY_BUDGET_S
+    if skip_budget is None:
+        # Tests pass a short ``backoff``; keep their skip bound to that tuple.
+        skip_budget = sum(waits) if backoff is not None else HOTSPOT_RECOVERY_SKIP_BUDGET_S
     skip_wait = min(HOTSPOT_RECOVERY_SKIP_S, waits[0]) if waits else HOTSPOT_RECOVERY_SKIP_S
     last_error = "not attempted"
-    started = clock()
     restore_i = 0
     skipped = False
-    while restore_i < len(waits) and clock() - started < budget:
-        sleep(skip_wait if skipped else waits[restore_i])
-        skipped = False
+    skip_spent = 0.0
+    while restore_i < len(waits):
+        wait_s = skip_wait if skipped else waits[restore_i]
+        sleep(wait_s)
+        if skipped:
+            skip_spent += wait_s
         with wifi_radio_lock(blocking=False) as held:
             if not held:
                 logger.warning(
@@ -1547,8 +1553,11 @@ def _recover_hotspot(
                     restore_i + 1,
                 )
                 last_error = "wlan0 in use"
+                if skip_spent >= skip_budget:
+                    break
                 skipped = True
                 continue
+            skipped = False
             if ap_active(iface):
                 logger.info("Hotspot recovery: setup network already up")
                 return True

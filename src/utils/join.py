@@ -321,10 +321,12 @@ def _run(
     on_joined: Callable[[dict[str, Any]], None] | None,
 ) -> None:
     joined = False
+    had_ap = False
     try:
         _sleep(START_DELAY_S)
         if ap_ssid is None:
             ap_ssid, ap_passphrase = netctl.ap_credentials()
+        had_ap = netctl.ap_active()
 
         def _early(pending: dict[str, Any]) -> None:
             # Before the setup network comes back, so the page has the reason
@@ -377,7 +379,7 @@ def _run(
             restored = _restore_hotspot(ap_ssid, ap_passphrase, secrets_to_hide=(password,))
             if not restored:
                 netctl._retry_hotspot(
-                    bool(ap_ssid),
+                    had_ap,
                     ap_ssid,
                     ap_passphrase,
                     netctl.DEFAULT_WIFI_IFACE,
