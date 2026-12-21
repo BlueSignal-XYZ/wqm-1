@@ -5,7 +5,7 @@ The listener serves the page and its API itself. These tests run it on
 virtual radio (``utils.netsim``) or a cached scan. They pin:
 
 * I7: the page and a join work with nothing else running;
-* I1: nothing but the page and its API answers on port 80;
+* I1: nothing but the page, the local Outfit font, and its API answers on port 80;
 * I5: the page never reloads itself or replaces its form;
 * I2: the typed password reaches no response, log, or file;
 * the same keys in ``setup_copy.en`` and ``setup_copy.es``.
@@ -176,6 +176,9 @@ class TestNothingElseAnswers:
         assert captive_portal.classify_request("/api/state", "192.168.4.1") == "api:state"
         assert captive_portal.classify_request("/api/join", "192.168.4.1", "POST") == "api:join"
         assert captive_portal.classify_request("/api/rescan", "192.168.4.1", "POST") == "api:rescan"
+        font_path = "/fonts/outfit.woff2"
+        assert captive_portal.classify_request(font_path, "192.168.4.1") == "font"
+        assert captive_portal.classify_request(font_path, "192.168.4.1", "HEAD") == "font"
         assert captive_portal.classify_request("/settings", "192.168.4.1") == "not_found"
         assert captive_portal.classify_request("/api/join", "example.com", "POST") == "redirect"
 
@@ -345,6 +348,11 @@ class TestNoReload:
         assert "fonts.googleapis" not in body
         assert "fonts.gstatic" not in body
         css = body.split("</style>", 1)[0]
+        assert "@font-face" in css
+        assert "font-family:Outfit" in css
+        assert "url(/fonts/outfit.woff2)" in css
+        assert "font-display:swap" in css
+        assert "'Outfit'" in css
         brand_rule = css.split(".site-brand{", 1)[1].split("}", 1)[0]
         assert "text-transform:none" in brand_rule
         assert "uppercase" not in brand_rule
@@ -357,6 +365,7 @@ class TestHeaders:
         policy = resp.getheader("Content-Security-Policy") or ""
         assert "default-src 'none'" in policy
         assert "connect-src 'self'" in policy
+        assert "font-src 'self'" in policy
         assert resp.getheader("Cache-Control") == "no-store"
 
     def test_head_has_headers_and_no_body(self, portal):
@@ -364,6 +373,32 @@ class TestHeaders:
         assert resp.status == 200
         assert payload == b""
         assert int(resp.getheader("Content-Length") or 0) > 0
+
+
+class TestOutfitFont:
+    def test_the_portal_serves_the_bundled_woff2(self, portal):
+        from utils.brand import read_outfit_woff2
+
+        body = read_outfit_woff2()
+        resp, payload = _call(portal, "GET", "/fonts/outfit.woff2")
+        assert resp.status == 200
+        assert resp.getheader("Content-Type") == "font/woff2"
+        assert resp.getheader("Cache-Control") == "public, max-age=86400"
+        assert payload[:4] == b"wOF2"
+        assert payload == body
+        head, empty = _call(portal, "HEAD", "/fonts/outfit.woff2")
+        assert head.status == 200
+        assert empty == b""
+        assert int(head.getheader("Content-Length") or 0) == len(body)
+
+    def test_the_404_page_uses_outfit(self, portal):
+        resp, page = _call(portal, "GET", "/no-such-page")
+        assert resp.status == 404
+        html = page.decode("utf-8")
+        assert "url(/fonts/outfit.woff2)" in html
+        assert "font-display:swap" in html
+        assert "'Outfit'" in html
+        assert "fonts.googleapis" not in html
 
 
 # --- Language -------------------------------------------------------------------

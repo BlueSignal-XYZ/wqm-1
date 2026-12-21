@@ -20,6 +20,8 @@ page itself:
 * ``POST /api/join`` ``{ssid, password, hidden, keep_space, trim_ack}``:
   validated here, then started by ``utils.join_service``.
 * ``GET /api/state``: the last join (``utils.join.read_state``).
+* ``GET /fonts/outfit.woff2``: the bundled Outfit font (same file Flask
+  serves on 8080). Offline, same origin, no CDN.
 * Anything else: 404 with one line that links ``/setup/``.
 
 **Nothing is proxied to the Service Window (8080).** A phone on the setup
@@ -75,7 +77,13 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any
 
-from utils.brand import BRAND_LOCKUP_CSS, brand_lockup_html
+from utils.brand import (
+    BRAND_LOCKUP_CSS,
+    BRAND_SANS,
+    CAPTIVE_FONT_PATH,
+    brand_lockup_html,
+    read_outfit_woff2,
+)
 
 logger = logging.getLogger("wqm1.captive_portal")
 
@@ -160,8 +168,8 @@ _SECURITY_HEADERS = (
     (
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-        "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
-        "frame-ancestors 'none'",
+        "connect-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'",
     ),
 )
 
@@ -319,12 +327,12 @@ _API_ROUTES = {
 
 
 def classify_request(path: str, host: str, method: str = "GET") -> str:
-    """``redirect``, ``page``, ``api:<name>`` or ``not_found``.
+    """``redirect``, ``page``, ``font``, ``api:<name>`` or ``not_found``.
 
     Probes redirect even when the Host is our own address. Any other host is
     a name dnsmasq pointed here: redirect, so typing a URL opens the setup
     page instead of whatever that site would have been. On our own address
-    only the page and its four API routes answer (I1).
+    only the page, the local Outfit font, and the four API routes answer (I1).
     """
     if is_probe(path, host):
         return "redirect"
@@ -334,6 +342,8 @@ def classify_request(path: str, host: str, method: str = "GET") -> str:
     verb = (method or "GET").upper()
     if route in PAGE_PATHS and verb in ("GET", "HEAD"):
         return "page"
+    if route == CAPTIVE_FONT_PATH and verb in ("GET", "HEAD"):
+        return "font"
     api = _API_ROUTES.get((verb, route))
     if api:
         return f"api:{api}"
@@ -366,8 +376,8 @@ _PAGE_CSS = f"""
 :root{{color-scheme:light;--ink:#0b1220;--body:#4b5563;--muted:#8a93a0;--blue:#2d8cf0;
 --rule:#e5e8ec;--panel:#f7f9fb;--card:#fff}}
 *{{box-sizing:border-box}}
-body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",
-Arial,sans-serif;background:var(--panel);color:var(--ink);font-size:17px;line-height:1.45}}
+body{{margin:0;font-family:{BRAND_SANS};background:var(--panel);color:var(--ink);
+font-size:17px;line-height:1.45}}
 main{{max-width:30rem;margin:0 auto;padding:1.5rem 1.1rem 3rem}}
 {BRAND_LOCKUP_CSS}
 h1{{font-size:1.5rem;margin:0 0 .4rem;letter-spacing:-.02em;font-weight:700}}
@@ -1124,6 +1134,8 @@ class PortalHandler(BaseHTTPRequestHandler):
 
             lang = pick_language(self.headers.get("Accept-Language", ""))
             self._send(200, render_page(lang), "text/html; charset=utf-8")
+        elif kind == "font":
+            self._send_font()
         elif kind.startswith("api:"):
             self._api(kind[4:], host)
         else:
@@ -1134,6 +1146,21 @@ class PortalHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         for key, value in _SECURITY_HEADERS:
             self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _send_font(self) -> None:
+        try:
+            body = read_outfit_woff2()
+        except OSError:
+            self._send(404, b"", "text/plain")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "font/woff2")
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD" and body:

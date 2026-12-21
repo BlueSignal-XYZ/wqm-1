@@ -66,6 +66,16 @@ class TestLanIdentityRecovery:
         assert 'class="site-brand"' in status
         assert "fonts.googleapis" not in status
         assert "BlueSignal <span>WQM-1</span>" not in status
+        css = client.get("/static/style.css").get_data(as_text=True)
+        assert "@font-face" in css
+        assert "fonts/outfit.woff2" in css
+        assert "font-display: swap" in css
+        assert "'Outfit'" in css
+        font = client.get("/static/fonts/outfit.woff2")
+        assert font.status_code == 200
+        assert font.headers["Content-Type"] == "font/woff2"
+        assert font.headers["Cache-Control"] == "public, max-age=86400"
+        assert font.data[:4] == b"wOF2"
 
 
 class TestLanStationIp:

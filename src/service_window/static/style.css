@@ -1,4 +1,13 @@
-/* WQM-1 Service Window — bluesignal.xyz tokens, local assets only */
+/* WQM-1 Service Window — bluesignal.xyz tokens, local assets only.
+   Outfit is bundled at fonts/outfit.woff2 (OFL). No CDN. */
+@font-face {
+    font-family: Outfit;
+    src: url("fonts/outfit.woff2") format("woff2");
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+}
+
 :root {
     --bg: #f7f9fb;
     --fg: #0b1220;
@@ -18,11 +27,15 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     background: var(--bg);
     color: var(--fg);
     display: flex;
     min-height: 100vh;
+}
+
+button, input, select, textarea {
+    font-family: inherit;
 }
 
 /* Sidebar navigation */
