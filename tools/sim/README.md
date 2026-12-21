@@ -9,7 +9,14 @@ brings the hotspot back so the phone can try again.
 sudo /path/to/venv/bin/python tools/sim/commission.py           # every scenario
 sudo /path/to/venv/bin/python tools/sim/commission.py --list
 sudo /path/to/venv/bin/python tools/sim/commission.py slow_address
+sudo bash tools/sim/run-ci.sh                                   # as GitHub Actions runs it
 ```
+
+CI (`.github/workflows/ci.yml`, job **Commissioning simulator**) runs every
+scenario on pull requests and on pushes to `master`. Missing packages, a
+kernel that cannot host `ip netns`, or a failed scenario fail the job.
+Nothing is skipped; a runner that cannot host the simulator is red, not
+green. That job is the Tier 1a pre-flash gate: it is not `mac80211_hwsim`.
 
 Use a throwaway VM or container. The script needs root. It creates network
 namespaces, two bridges and a system user (`wqm1sim`), and the join code
@@ -18,7 +25,8 @@ writes a few of its fixed paths. It needs `ip`, `dnsmasq`, `busybox` (for
 requirements. Each scenario prints its checks, and the run writes
 `report.json` to the sim directory (default `/run/wqm1-sim`). Logs from the
 unit, the fake radio, both dnsmasq instances and the router's HTTP servers
-are kept in the same directory.
+are kept in the same directory. Under `--ci` those files are also copied to
+`commission-sim-out/` for the Actions artifact.
 
 ## What is real
 
@@ -76,16 +84,18 @@ Compared with a real Pi on a real router, the simulator doesn't show:
 
 ## Scenarios
 
-| Name | What happens | Expected |
-| --- | --- | --- |
-| `happy_path` | Hotspot, pick Wi-Fi, connect | joined |
-| `wrong_password_then_retry` | Wrong password, then the right one | `wrong_password`, then joined |
-| `slow_address` | Slow scan, then a router that answers DHCP 33 s after association, so the lease lands after the 55 s join budget | joined (fails on the code before #191) |
-| `network_gone` | Router switched off after the list was shown | `not_found` |
-| `dual_band_5ghz_refuses` | One SSID on both bands, Pi 4 radio, 5 GHz never answers | joined on 2.4 GHz |
-| `no_dhcp` | Router hands out no address | `no_dhcp` |
-| `no_bluesignal` | Internet up, BlueSignal unreachable | `no_bluesignal` after the 60 s device-approval hold (spec D5) |
-| `captive_sign_in` | Guest network with a sign-in page | `captive_sign_in` |
+| Name | Board | What happens | Expected |
+| --- | --- | --- | --- |
+| `happy_path` | Zero 2 W | Hotspot, pick Wi-Fi, connect | joined on 2.4 GHz |
+| `pi4_happy_path` | Pi 4 | Hotspot, pick Wi-Fi, connect | joined on 5 GHz |
+| `wrong_password_then_retry` | Zero 2 W | Wrong password, then the right one | `wrong_password`, hotspot back, then joined |
+| `pi4_wrong_password_then_retry` | Pi 4 | Wrong password, then the right one | `wrong_password`, hotspot back, then joined on 5 GHz |
+| `slow_address` | Zero 2 W | Slow scan, then a router that answers DHCP 33 s after association, so the lease lands after the 55 s join budget | joined (fails on the code before #191) |
+| `network_gone` | Zero 2 W | Router switched off after the list was shown | `not_found` |
+| `dual_band_5ghz_refuses` | Pi 4 | One SSID on both bands, 5 GHz never answers | joined on 2.4 GHz |
+| `no_dhcp` | Zero 2 W | Router hands out no address | `no_dhcp` |
+| `no_bluesignal` | Zero 2 W | Internet up, BlueSignal unreachable | `no_bluesignal` after the 60 s device-approval hold (spec D5) |
+| `captive_sign_in` | Zero 2 W | Guest network with a sign-in page | `captive_sign_in` |
 
 For each failure, the checks confirm four things: the unit stored the reason,
 the hotspot came back in time (about a minute, or 90 s for `no_bluesignal`),

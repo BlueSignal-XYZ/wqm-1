@@ -5,11 +5,13 @@ each in its own network namespace, running the real setup flow.
     sudo python3 tools/sim/commission.py              # every scenario
     sudo python3 tools/sim/commission.py happy_path   # one, by name
     sudo python3 tools/sim/commission.py --list
+    sudo bash tools/sim/run-ci.sh                     # as GitHub Actions runs it
 
 Linux, root, a throwaway machine or container: it creates namespaces, a
 user (``wqm1sim``) and bridges, and the join stack writes a few of its fixed
 paths. Needs ``ip``, ``dnsmasq``, ``busybox`` (udhcpc), ``openssl``, ``curl``
-and the repo's Python dependencies.
+and the repo's Python dependencies. Missing tools or a kernel that cannot
+host network namespaces fail the run; nothing is skipped.
 
 What is real and what is faked is in ``tools/sim/README.md``. In one line:
 the radio is faked (``fake_radio.py``), everything from the address up is
@@ -81,7 +83,9 @@ class Scenario:
     title: str
     expect: str  # "joined" or the failure reason the page shows
     password: str = HOME_PSK
-    radio: str = "2.4"
+    radio: str = "2.4"  # "2.4" = Zero W / Zero 2 W / 3B; "dual" = Pi 3B+/4/5
+    board: str = "rpi-zero-2w"
+    expect_band: str = "2.4"  # joined-path assertion: "2.4" or "5"
     dhcp_delay_s: int = 0
     dhcp: bool = True
     https: bool = True
@@ -94,13 +98,37 @@ class Scenario:
 
 
 SCENARIOS = [
-    Scenario("happy_path", "Hotspot, pick Wi-Fi, connect", "joined"),
+    Scenario(
+        "happy_path",
+        "Zero 2 W: hotspot, pick Wi-Fi, connect on 2.4 GHz",
+        "joined",
+        board="rpi-zero-2w",
+    ),
+    Scenario(
+        "pi4_happy_path",
+        "Pi 4: hotspot, pick Wi-Fi, connect on 5 GHz",
+        "joined",
+        radio="dual",
+        board="rpi-4",
+        expect_band="5",
+    ),
     Scenario(
         "wrong_password_then_retry",
-        "Wrong password, reason shown, retry with the right one",
+        "Zero 2 W: wrong password, hotspot back, retry with the right one",
         "wrong_password",
         password=WRONG_PSK,
         retry_password=HOME_PSK,
+        board="rpi-zero-2w",
+    ),
+    Scenario(
+        "pi4_wrong_password_then_retry",
+        "Pi 4: wrong password, hotspot back, retry with the right one",
+        "wrong_password",
+        password=WRONG_PSK,
+        retry_password=HOME_PSK,
+        radio="dual",
+        board="rpi-4",
+        expect_band="5",
     ),
     Scenario(
         "slow_address",
@@ -120,6 +148,7 @@ SCENARIOS = [
         "One SSID on 2.4 and 5 GHz, Pi 4 radio, 5 GHz never answers",
         "joined",
         radio="dual",
+        board="rpi-4",
         refuse_5ghz=True,
     ),
     Scenario("no_dhcp", "Router hands out no address", "no_dhcp", dhcp=False),
@@ -149,14 +178,89 @@ def sh(
     return proc.stdout
 
 
-def preflight() -> None:
+def _die(msg: str) -> None:
+    """Fail visibly. Never return; never skip. CI must go red."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::error::{msg}", file=sys.stderr, flush=True)
+    raise SystemExit(msg)
+
+
+def _busybox_has_udhcpc() -> bool:
+    listed = sh("busybox", "--list", check=False)
+    if "udhcpc" in listed.split():
+        return True
+    proc = subprocess.run(["busybox"], capture_output=True, text=True, check=False, timeout=10)
+    return "udhcpc" in (proc.stdout + proc.stderr)
+
+
+def _preflight_network() -> None:
+    """Prove this kernel can host the simulator. Fail visibly if it cannot."""
+    ns = "wqm1sim-pre"
+    sh("ip", "netns", "del", ns, check=False)
+    try:
+        try:
+            sh("ip", "netns", "add", ns)
+        except RuntimeError as e:
+            _die(
+                f"Cannot create a network namespace ({e}). "
+                "The commissioning simulator cannot run on this runner."
+            )
+        sh("ip", "link", "set", "lo", "up", ns=ns)
+        try:
+            sh("ip", "link", "add", "brpre", "type", "bridge", "forward_delay", "0", ns=ns)
+        except RuntimeError as e:
+            _die(f"Cannot create a bridge in a network namespace ({e}).")
+        try:
+            sh("ip", "link", "add", "vpre0", "type", "veth", "peer", "name", "vpre1", ns=ns)
+        except RuntimeError as e:
+            _die(f"Cannot create a veth pair in a network namespace ({e}).")
+        conf = Path("/tmp/wqm1sim-pre-dnsmasq.conf")
+        pid_file = Path("/tmp/wqm1sim-pre-dnsmasq.pid")
+        log_file = Path("/tmp/wqm1sim-pre-dnsmasq.log")
+        for path in (pid_file, log_file):
+            with contextlib.suppress(OSError):
+                path.unlink()
+        conf.write_text("interface=lo\nbind-interfaces\nport=0\n")
+        proc = subprocess.Popen(
+            [
+                "ip", "netns", "exec", ns, "dnsmasq", "--keep-in-foreground",
+                f"--conf-file={conf}", f"--pid-file={pid_file}",
+                f"--log-facility={log_file}",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )  # fmt: skip
+        time.sleep(0.5)
+        if proc.poll() is not None:
+            err = (proc.stderr.read() if proc.stderr else b"").decode(errors="replace")
+            extra = log_file.read_text() if log_file.exists() else ""
+            detail = err.strip() or extra.strip() or f"rc {proc.returncode}"
+            _die(
+                "dnsmasq failed to start in a network namespace: "
+                f"{detail}. On Ubuntu this is often AppArmor denying a custom --conf-file."
+            )
+        os.kill(proc.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        if not _busybox_has_udhcpc():
+            _die("busybox is installed but has no udhcpc applet; install busybox-static.")
+    finally:
+        sh("ip", "netns", "del", ns, check=False)
+
+
+def preflight(*, net: bool = True) -> None:
     if os.geteuid() != 0:
-        raise SystemExit("Run as root: it creates network namespaces.")
+        _die("Run as root: it creates network namespaces.")
     missing = [
-        t for t in ("ip", "dnsmasq", "busybox", "openssl", "curl", "setpriv") if not shutil.which(t)
+        t
+        for t in ("ip", "dnsmasq", "busybox", "openssl", "curl", "setpriv", "useradd")
+        if not shutil.which(t)
     ]
     if missing:
-        raise SystemExit(f"Missing tools: {', '.join(missing)}")
+        _die(f"Missing tools: {', '.join(missing)}")
+    if net:
+        _preflight_network()
 
 
 def teardown() -> None:
@@ -441,6 +545,16 @@ def prepare_unit(sim: Path, sc: Scenario) -> None:
     os.chmod(sim / "run", 0o755)
 
 
+def wait_join_socket(sim: Path, timeout: float = 10) -> None:
+    sock = sim / "run" / "wifi-join.sock"
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if sock.exists():
+            return
+        time.sleep(0.1)
+    raise RuntimeError("join service did not create its socket; see unit.log")
+
+
 def start_unit(sim: Path, sc: Scenario) -> list[subprocess.Popen[bytes]]:
     env = unit_env(sim, sc)
     py = sys.executable
@@ -451,7 +565,7 @@ def start_unit(sim: Path, sc: Scenario) -> list[subprocess.Popen[bytes]]:
         ["ip", "netns", "exec", UNIT, py, unit, "join-service"],
         env=env, stdout=out, stderr=out, start_new_session=True,
     )  # fmt: skip
-    time.sleep(1.0)
+    wait_join_socket(sim)
     rc = subprocess.run(
         ["ip", "netns", "exec", UNIT, py, unit, "start-ap"],
         env=env, stdout=out, stderr=out, timeout=120, check=False,
@@ -586,7 +700,13 @@ class Result:
 
 
 def attempt(
-    sim: Path, r: Result, password: str, expect: str, gone_after_list: bool, answer_within_s: float
+    sim: Path,
+    r: Result,
+    sc: Scenario,
+    *,
+    password: str,
+    expect: str,
+    gone_after_list: bool,
 ) -> None:
     lease = phone_join_hotspot(sim)
     ok = r.check(
@@ -630,7 +750,7 @@ def attempt(
         "join accepted", code in (200, 202) and answer.get("state") == "joining", f"{code} {answer}"
     ):
         return
-    state, took = wait_outcome(sim, answer_within_s + 45)
+    state, took = wait_outcome(sim, sc.answer_within_s + 45)
     r.seconds += took
     if expect == "joined":
         r.check(
@@ -651,8 +771,11 @@ def attempt(
         )
         bss = radio_state(sim).get("bss") or {}
         freq = int(bss.get("freq") or 0)
-        r.check("unit is on the 2.4 GHz side", 0 < freq < 3000, f"{freq} MHz")
-        r.check("joined within about a minute", took <= answer_within_s, f"{took:.0f} s")
+        if sc.expect_band == "5":
+            r.check("unit is on the 5 GHz side", freq >= 5000, f"{freq} MHz")
+        else:
+            r.check("unit is on the 2.4 GHz side", 0 < freq < 3000, f"{freq} MHz")
+        r.check("joined within about a minute", took <= sc.answer_within_s, f"{took:.0f} s")
         return
     r.check(
         "unit reports the reason",
@@ -660,17 +783,24 @@ def attempt(
         f"{state.get('state')} {state.get('reason')}",
     )
     # The reason is stored first, then the hotspot comes back. The phone
-    # rejoins and reloads, as an installer's would.
+    # rejoins and reloads, as an installer's would. A stranded unit
+    # (hotspot down after a failed join) is the field failure this gate
+    # must catch.
     back = None
-    while time.monotonic() - posted < answer_within_s + 45:
+    while time.monotonic() - posted < sc.answer_within_s + 45:
         if phone_join_hotspot(sim) and wait_portal(timeout=5):
             back = time.monotonic() - posted
             break
     r.check("phone rejoins the hotspot and the page answers", back is not None)
     r.check(
-        f"hotspot back within {answer_within_s:.0f} s",
-        back is not None and back <= answer_within_s,
+        f"hotspot back within {sc.answer_within_s:.0f} s",
+        back is not None and back <= sc.answer_within_s,
         f"{back or 0:.0f} s",
+    )
+    r.check(
+        "radio is a hotspot again",
+        radio_state(sim).get("mode") == "ap",
+        str(radio_state(sim).get("mode")),
     )
     code, _, raw = phone_http(f"http://{HOTSPOT}/api/state")
     view: dict[str, Any] = {}
@@ -695,9 +825,23 @@ def run(sim: Path, sc: Scenario, host: str) -> Result:
         procs += start_unit(sim, sc)
         if not r.check("setup page is listening on the hotspot", wait_portal_after_lease(sim)):
             return r
-        attempt(sim, r, sc.password, sc.expect, sc.gone_after_list, sc.answer_within_s)
+        attempt(
+            sim,
+            r,
+            sc,
+            password=sc.password,
+            expect=sc.expect,
+            gone_after_list=sc.gone_after_list,
+        )
         if sc.retry_password and r.passed:
-            attempt(sim, r, sc.retry_password, "joined", False, 75)
+            attempt(
+                sim,
+                r,
+                sc,
+                password=sc.retry_password,
+                expect="joined",
+                gone_after_list=False,
+            )
     except Exception as e:  # noqa: BLE001 - one scenario's crash is its failure
         r.check("ran to the end", False, repr(e))
     finally:
@@ -710,31 +854,99 @@ def wait_portal_after_lease(sim: Path) -> bool:
     return phone_join_hotspot(sim) is not None and wait_portal()
 
 
+def ci_output_dir() -> Path:
+    root = Path(os.environ.get("GITHUB_WORKSPACE") or REPO)
+    return root / "commission-sim-out"
+
+
+def publish_ci_output(sim: Path) -> Path:
+    dest = ci_output_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    os.chmod(dest, 0o755)
+    for src in [sim / "report.json", *sorted(sim.glob("*.log"))]:
+        if src.is_file():
+            shutil.copy2(src, dest / src.name)
+            os.chmod(dest / src.name, 0o644)
+    return dest
+
+
+def write_step_summary(results: list[Result]) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    failed = [r.scenario.name for r in results if not r.passed]
+    lines = [
+        "### Commissioning simulator",
+        "",
+        f"{len(results) - len(failed)}/{len(results)} scenarios passed.",
+        "",
+        "| Scenario | Board | Result | Seconds |",
+        "| --- | --- | --- | --- |",
+    ]
+    for r in results:
+        mark = "PASS" if r.passed else "FAIL"
+        lines.append(f"| `{r.scenario.name}` | `{r.scenario.board}` | {mark} | {r.seconds:.0f} |")
+    if failed:
+        lines.append("")
+        lines.append("Failed: " + ", ".join(f"`{name}`" for name in failed))
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def annotate_failures(results: list[Result]) -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for r in results:
+        if r.passed:
+            continue
+        for what, ok, detail in r.checks:
+            if ok:
+                continue
+            extra = f" [{detail}]" if detail else ""
+            print(
+                f"::error title={r.scenario.name}::{what}{extra}",
+                flush=True,
+            )
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", help="scenarios to run (default: all)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--sim-dir", default="/run/wqm1-sim")
     ap.add_argument("--keep", action="store_true", help="leave the namespaces up afterwards")
+    ap.add_argument(
+        "--ci",
+        action="store_true",
+        help="GitHub Actions mode: extra preflight, annotations, copy logs to commission-sim-out/",
+    )
+    ap.add_argument(
+        "--preflight-only",
+        action="store_true",
+        help="Prove the environment can run the simulator, then exit.",
+    )
     ap.add_argument("--serve-router", metavar="SIM_DIR", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.serve_router:
         return serve_router(Path(args.serve_router))
     if args.list:
         for sc in SCENARIOS:
-            print(f"{sc.name:28} {sc.title}")
+            print(f"{sc.name:32} {sc.board:14} {sc.title}")
         return 0
     chosen = [sc for sc in SCENARIOS if not args.names or sc.name in args.names]
     if not chosen:
-        raise SystemExit(f"No such scenario: {' '.join(args.names)} (see --list)")
+        _die(f"No such scenario: {' '.join(args.names)} (see --list)")
     preflight()
+    if args.preflight_only:
+        print("preflight ok: root, tools, netns, bridge, veth, dnsmasq, busybox udhcpc")
+        return 0
     sim = Path(args.sim_dir)
     sim.mkdir(parents=True, exist_ok=True)
     host = api_host()
     make_certs(sim, host)
     results = []
     for sc in chosen:
-        print(f"... {sc.name}: {sc.title}", flush=True)
+        print(f"... {sc.name} [{sc.board}]: {sc.title}", flush=True)
         r = run(sim, sc, host)
         results.append(r)
         mark = "PASS" if r.passed else "FAIL"
@@ -746,15 +958,23 @@ def main(argv: list[str]) -> int:
     if not args.keep:
         teardown()
     report = [
-        {"scenario": r.scenario.name, "passed": r.passed, "seconds": round(r.seconds, 1),
+        {"scenario": r.scenario.name, "board": r.scenario.board, "passed": r.passed,
+         "seconds": round(r.seconds, 1),
          "checks": [{"check": w, "ok": ok, "detail": d} for w, ok, d in r.checks]}
         for r in results
     ]  # fmt: skip
     (sim / "report.json").write_text(json.dumps(report, indent=2))
+    if args.ci:
+        dest = publish_ci_output(sim)
+        write_step_summary(results)
+        annotate_failures(results)
+        print(f"CI output: {dest}")
     failed = [r.scenario.name for r in results if not r.passed]
     passed = len(results) - len(failed)
     print(f"{passed}/{len(results)} scenarios passed. Report: {sim / 'report.json'}")
-    return 1 if failed else 0
+    if failed:
+        _die("Commissioning simulator failed: " + ", ".join(failed))
+    return 0
 
 
 if __name__ == "__main__":

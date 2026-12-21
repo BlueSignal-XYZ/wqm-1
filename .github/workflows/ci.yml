@@ -226,3 +226,61 @@ jobs:
         env:
           PYTHONPATH: src
         run: mypy src/ --config-file pyproject.toml || echo "::warning::mypy found type errors (non-blocking)"
+
+  # Tier 1a pre-flash gate (issue #204): the network-namespace commissioning
+  # simulator from tools/sim/. Radio tools are faked; DHCP/DNS/HTTPS/portal
+  # are real. Must fail the job if the runner cannot host it (AGENTS.md
+  # rule 10) or if any scenario fails. Not mac80211_hwsim (Tier 1b).
+  commission-sim:
+    name: Commissioning simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install commissioning-sim packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq iproute2 dnsmasq-base busybox-static openssl curl util-linux passwd
+          missing=
+          for t in /usr/sbin/ip /usr/sbin/dnsmasq /bin/busybox /usr/bin/openssl /usr/bin/curl /usr/bin/setpriv /usr/sbin/useradd; do
+            if [ ! -x "$t" ]; then
+              echo "::error::Required tool missing after apt install: $t"
+              missing=1
+            fi
+          done
+          if [ -n "$missing" ]; then
+            exit 1
+          fi
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run commissioning simulator
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python3)"
+          if [ ! -x "$PYTHON" ]; then
+            echo "::error::python3 not found after setup-python"
+            exit 1
+          fi
+          sudo env PYTHON="$PYTHON" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            PATH="$(dirname "$PYTHON"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            bash tools/sim/run-ci.sh
+
+      - name: Upload simulator logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: commission-sim-report
+          path: commission-sim-out/
+          if-no-files-found: error
+          retention-days: 14

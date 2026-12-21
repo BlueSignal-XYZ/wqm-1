@@ -1,0 +1,148 @@
+"""The commissioning simulator must run in CI and fail the job if it cannot.
+
+AGENTS.md rule 10: a job whose purpose is to warn must fail visibly when
+it cannot run. tools/sim/ is the Tier 1a pre-flash gate (issue #204).
+These checks pin the workflow and the scenario list; the namespaces
+themselves run in the Commissioning simulator job, not in pytest.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+RUN_CI = ROOT / "tools" / "sim" / "run-ci.sh"
+
+
+def _load_commission():
+    spec = importlib.util.spec_from_file_location(
+        "sim_commission_ci", ROOT / "tools" / "sim" / "commission.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ci() -> dict:
+    return yaml.safe_load(CI.read_text(encoding="utf-8"))
+
+
+def _commission_job() -> dict:
+    job = _ci()["jobs"]["commission-sim"]
+    assert job["name"] == "Commissioning simulator"
+    return job
+
+
+def test_ci_runs_the_commissioning_simulator_on_prs_and_master():
+    doc = _ci()
+    on = doc.get("on", doc.get(True))
+    assert "master" in on["push"]["branches"]
+    assert "pull_request" in on
+    job = _commission_job()
+    assert "if" not in job
+    assert job.get("continue-on-error") is not True
+    assert job["runs-on"] == "ubuntu-latest"
+    assert int(str(job["timeout-minutes"])) >= 30
+
+
+def test_ci_commissioning_simulator_never_skips_green():
+    job = _commission_job()
+    runs = []
+    for step in job["steps"]:
+        assert step.get("continue-on-error") is not True
+        if "upload-artifact" in step.get("uses", ""):
+            assert step.get("if") == "always()"
+            assert step["with"]["if-no-files-found"] == "error"
+            continue
+        assert "if" not in step
+        runs.append(step.get("run") or "")
+    text = "\n".join(runs)
+    assert "tools/sim/run-ci.sh" in text
+    assert "dnsmasq-base" in text
+    assert "busybox-static" in text
+    assert "|| true" not in text
+    assert "|| echo" not in text
+    assert "continue-on-error" not in text
+
+
+def test_run_ci_script_fails_loudly():
+    src = RUN_CI.read_text(encoding="utf-8")
+    assert src.startswith("#!/usr/bin/env bash")
+    assert "set -euo pipefail" in src
+    assert "Never skips" in src
+    assert "commission.py" in src
+    assert "--ci" in src
+    assert RUN_CI.stat().st_mode & 0o111
+    # The only `|| true` is unloading AppArmor; preflight still has to
+    # prove dnsmasq starts, so a confined binary fails the job.
+    assert src.count("|| true") == 1
+    assert "apparmor_parser" in src
+
+
+def test_scenarios_cover_pi4_and_zero2w_join_and_recovery():
+    commission = _load_commission()
+    boards = {sc.board for sc in commission.SCENARIOS}
+    assert boards == {"rpi-zero-2w", "rpi-4"}
+    joined = {sc.board for sc in commission.SCENARIOS if sc.expect == "joined"}
+    failed = {sc.board for sc in commission.SCENARIOS if sc.expect != "joined"}
+    assert "rpi-zero-2w" in joined
+    assert "rpi-4" in joined
+    assert "rpi-zero-2w" in failed
+    assert "rpi-4" in failed
+    names = {sc.name for sc in commission.SCENARIOS}
+    assert "happy_path" in names
+    assert "pi4_happy_path" in names
+    assert "wrong_password_then_retry" in names
+    assert "pi4_wrong_password_then_retry" in names
+    assert "dual_band_5ghz_refuses" in names
+    recovery_checks = (
+        "phone rejoins the hotspot and the page answers",
+        "radio is a hotspot again",
+    )
+    src = (ROOT / "tools" / "sim" / "commission.py").read_text(encoding="utf-8")
+    for phrase in recovery_checks:
+        assert phrase in src
+
+
+def test_board_and_radio_agree():
+    commission = _load_commission()
+    for sc in commission.SCENARIOS:
+        if sc.board == "rpi-4":
+            assert sc.radio == "dual", sc.name
+        elif sc.board == "rpi-zero-2w":
+            assert sc.radio == "2.4", sc.name
+        else:
+            raise AssertionError(f"unexpected board {sc.board} on {sc.name}")
+        if sc.expect_band == "5":
+            assert sc.radio == "dual", sc.name
+
+
+def test_preflight_fails_loudly_without_root(monkeypatch):
+    commission = _load_commission()
+    monkeypatch.setattr(commission.os, "geteuid", lambda: 1000)
+    with pytest.raises(SystemExit, match="root"):
+        commission.preflight(net=False)
+
+
+def test_preflight_fails_loudly_when_a_tool_is_missing(monkeypatch):
+    commission = _load_commission()
+    monkeypatch.setattr(commission.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(commission.shutil, "which", lambda _t: None)
+    with pytest.raises(SystemExit, match="Missing tools"):
+        commission.preflight(net=False)
+
+
+def test_ci_job_does_not_run_inside_the_mocked_pytest_job():
+    """The namespace sim needs root. The Test job must not skip-green it."""
+    test_job = _ci()["jobs"]["test"]
+    runs = " ".join(step.get("run") or "" for step in test_job["steps"])
+    assert "tools/sim/commission.py" not in runs
+    assert "tools/sim/run-ci.sh" not in runs

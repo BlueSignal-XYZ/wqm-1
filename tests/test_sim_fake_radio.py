@@ -128,3 +128,14 @@ def test_every_scenario_has_a_reason_the_page_knows():
     commission = _load("commission")
     for sc in commission.SCENARIOS:
         assert sc.expect == "joined" or sc.expect in setup_copy.en, sc.name
+
+
+def test_pi4_happy_path_expects_5ghz_and_zero2w_expects_24():
+    commission = _load("commission")
+    by_name = {sc.name: sc for sc in commission.SCENARIOS}
+    assert by_name["happy_path"].board == "rpi-zero-2w"
+    assert by_name["happy_path"].expect_band == "2.4"
+    assert by_name["pi4_happy_path"].board == "rpi-4"
+    assert by_name["pi4_happy_path"].expect_band == "5"
+    assert by_name["dual_band_5ghz_refuses"].board == "rpi-4"
+    assert by_name["dual_band_5ghz_refuses"].expect_band == "2.4"
