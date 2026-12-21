@@ -197,6 +197,10 @@ HOTSPOT_RECOVERY_SKIP_BUDGET_S = JOIN_BUDGET_S + AP_RESTORE_S
 _JOIN_SECRETS_LOCK = threading.Lock()
 _JOIN_SECRETS: list[str] = []
 _JOIN_SECRETS_MAX = 16
+# Whether the running join took BlueSignal Setup down after it held the
+# radio lock. The worker snapshots ``ap_active`` before ``join_network``
+# waits; a recovery can raise the hotspot during that wait.
+_JOIN_HAD_AP = threading.local()
 # A connect that NetworkManager reported as done late in the budget still gets
 # this long to show its address.
 ADDRESS_GRACE_S = 10.0
@@ -1617,6 +1621,15 @@ def _clear_join_secrets() -> None:
         _JOIN_SECRETS.clear()
 
 
+def _note_join_had_ap(had_ap: bool) -> None:
+    _JOIN_HAD_AP.value = bool(had_ap)
+
+
+def _join_had_ap() -> bool:
+    """True when this join's locked section found BlueSignal Setup up."""
+    return bool(getattr(_JOIN_HAD_AP, "value", False))
+
+
 def _record_ap_failure(error: str, secrets_to_hide: tuple[str | None, ...] = ()) -> None:
     """Write why the hotspot is down onto the boot partition. Never raises."""
     try:
@@ -2044,6 +2057,7 @@ def join_network(
                 portal="up (80)" if result.get("ap_restored") else "down: hotspot down",
             )
         return result
+    _note_join_had_ap(False)
     with wifi_radio_lock(blocking=True):
         return _join_network_locked(
             ssid,
@@ -2077,6 +2091,7 @@ def _join_network_locked(
     reach: Callable[..., dict[str, Any]] | None,
 ) -> dict[str, Any]:
     had_ap = ap_active(iface)
+    _note_join_had_ap(had_ap)
     if had_ap:
         stop_ap(iface)
         # The address is about to disappear. Close port 80 before the join

@@ -767,6 +767,30 @@ class TestStartJoin:
         assert cleared == []
         assert scheduled == []
 
+    def test_an_exception_after_join_takes_the_hotspot_down_still_recovers(
+        self, radio, monkeypatch
+    ):
+        """``ap_active`` before the lock can be stale; the locked join is truth."""
+        radio.ap = False
+        cleared = []
+        scheduled = []
+
+        def boom(*_a, **_k):
+            netctl._note_join_had_ap(True)
+            raise RuntimeError("nmcli exploded")
+
+        monkeypatch.setattr(netctl, "join_network", boom)
+        monkeypatch.setattr(join, "_restore_hotspot", lambda *a, **k: False)
+        monkeypatch.setattr(netctl, "_clear_guard", lambda: cleared.append(True))
+        monkeypatch.setattr(
+            netctl, "_schedule_hotspot_recovery", lambda *a, **k: scheduled.append((a, k))
+        )
+        join.start_join(HOME, RIGHT)
+        state = _wait_done()
+        assert state["reason"] == "internal_error"
+        assert cleared == [True]
+        assert scheduled
+
 
 # -- I2: the password goes nowhere --------------------------------------------
 

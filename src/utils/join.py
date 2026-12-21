@@ -380,7 +380,7 @@ def _run(
             restored = _restore_hotspot(ap_ssid, ap_passphrase, secrets_to_hide=(password,))
             if not restored:
                 netctl._retry_hotspot(
-                    had_ap,
+                    had_ap or netctl._join_had_ap(),
                     ap_ssid,
                     ap_passphrase,
                     netctl.DEFAULT_WIFI_IFACE,
