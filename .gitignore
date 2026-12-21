@@ -46,5 +46,8 @@ coverage.json
 # pytest
 .pytest_cache/
 
+# Commissioning simulator CI output (tools/sim/run-ci.sh)
+commission-sim-out/
+
 # mypy
 .mypy_cache/
