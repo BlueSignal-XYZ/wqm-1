@@ -70,7 +70,11 @@ lease (not `169.254.x`), and the unit reached BlueSignal over HTTPS.
 
 ## 4. Claim and first reading
 
-1. Scan the box-label QR and claim the unit in BlueSignal Cloud.
+1. On the post-Connect sheet, **Copy ID**. On the home Wi-Fi, open
+   BlueSignal Cloud and tap **Add Device**
+   (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`).
+   If the ID was missed, `http://wqm1-xxxx.local:8080/status` or
+   `http://<lan-ip>:8080/status`.
 2. On the unit's page in Cloud, tick the probes that are actually fitted.
 3. Wait one sample interval (default 60 s) for the first
    reading. pH, TDS, turbidity and temperature appear once those probes

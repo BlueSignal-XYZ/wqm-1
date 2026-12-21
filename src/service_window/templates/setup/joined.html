@@ -4,6 +4,7 @@
 <h1 class="setup-h1">Joined {{ ssid }}. You&rsquo;re done here.</h1>
 <p class="lead">{{ identity.device_id }} is restarting on the owner&rsquo;s network{% if ip %}
 at {{ ip }}{% endif %}. It registers itself with BlueSignal Cloud — no key paste.</p>
+{% include "setup/_unit_id.html" %}
 {% if registration %}
 <div class="flash {{ 'success' if registration.status == 'registered' else ('error' if registration.status in ('conflict', 'error') else 'info') }}">
     Registration: <b>{{ registration.status }}</b> — {{ registration.message }}
@@ -12,13 +13,9 @@ at {{ ip }}{% endif %}. It registers itself with BlueSignal Cloud — no key pas
 {% if weak %}
 <div class="flash error" role="alert">{{ weak_message }}{% if rssi is not none %} ({{ rssi }} dBm){% endif %}</div>
 {% endif %}
-<div class="next-step">
-    <div class="next-step-title">Next: finish in BlueSignal Cloud</div>
-    <p>Copy the Unit ID above, then open BlueSignal Cloud on a phone that has
-    internet. The owner, the probes that are fitted, thresholds and alerts are
-    all set there.</p>
-    <p><a class="btn btn-primary" href="{{ cloud_claim_url }}" rel="noopener">Register in BlueSignal Cloud</a></p>
-</div>
+<p class="skip-note">Once back on your Wi-Fi, open
+<a id="cloud-link" class="cloud-quiet-link" href="{{ cloud_claim_url }}" rel="noopener">cloud.bluesignal.xyz</a>
+and tap Add Device.</p>
 {% if forgotten %}
 <p class="skip-note">The unit forgot {{ forgotten|join(', ') }} and will only look for
 {{ ssid }} from now on.</p>

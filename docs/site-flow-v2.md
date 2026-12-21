@@ -1,38 +1,51 @@
 # Site flow v2: the phone joins the unit, one pass, no typing
 
 Added 2026-10-03 on the 2.4.0 commissioning branch; on master since #126
-(2026-10-07). No real unit has booted it yet — see the checklist below. The
-design and the reasoning live in the marketplace repo,
+(2026-10-07). Live iPhone + Mac mini bench of firmware 2.4.0 (`0feff16`) on
+2026-12-21 proved the captive sheet, the Wi-Fi join, and the remaining
+handoff friction this page now matches. The design and the reasoning live
+in the marketplace repo,
 `docs/operations/wqm1-bench-and-site-commissioning.md`. This page covers
-the firmware half and what still has to be proved on a real Pi.
+the firmware half. Remaining hardware checks are in the list below.
 
 ## What the installer does
 
-1. Join the open network **BlueSignal Setup** (install plan §5: the same
-   name on every unit, no password). A setup card printed before §5 has a
-   QR for the old per-unit network and passphrase; it no longer joins
-   anything. Reprint it from the marketplace bench script once that script
-   writes `WIFI:T:nopass;S:BlueSignal Setup;;`.
-2. The Wi-Fi page **opens by itself** (captive portal). No address, no
-   password, no PIN. The page sets only the unit's Wi-Fi; nothing else on
-   the unit answers on the setup network.
-3. Watch the probes if you need to. A carded unit skips the identity and
-   cloud-key steps because the bench card supplied both.
-4. **Network, last:** the owner picks their Wi-Fi and types the password.
-   *Join and finish* completes setup on the unit only after the checks
-   below. Other saved Wi-Fi, including the shop network, is forgotten,
-   setup is recorded, and the firmware restarts.
-5. Copy the **Unit ID** on the setup page (it stays visible while the unit
-   joins). After the phone is back on the internet, open BlueSignal Cloud
-   (`https://cloud.bluesignal.xyz/claim/<Unit ID>`). The box label still
-   works; the page no longer depends on scanning a QR. If the Unit ID was
-   missed, open `http://<pi-ip>:8080/` or `http://wqm1-xxxx.local:8080/status`
-   on the home Wi-Fi — that page is read-only identity, not local sign-in.
+Raspberry Pi 4 and Raspberry Pi Zero 2 W take the same `wqm1-pi-zero` card
+image. Flash it with Raspberry Pi Imager, **Use custom**, and **No** to
+OS customisation ([flash-a-card.md](flash-a-card.md)). Then:
 
-The page tells the installer, before Join is tapped, that the setup network
-will drop. It comes back within about a minute if the join does not succeed,
-and it says which check failed. The sentence is stored before the hotspot
-is raised again, so it is already there when the phone rejoins.
+1. Join the open network **BlueSignal Setup** (install plan §5: the same
+   name on every unit, no password). It is not a per-unit SSID.
+2. The Wi-Fi page **opens by itself** (captive portal, port 80). No
+   address, no password, no PIN, **no QR**, no Cloud button. That screen
+   has one job: pick the home Wi-Fi, paste or type the password, tap
+   **Connect**. Do not copy the Unit ID here — a password already on the
+   clipboard would be overwritten.
+3. After **Connect**, the same sheet switches to the handoff screen and
+   stays rendered while the hotspot drops: spinner + **Connecting to
+   &lt;SSID&gt;**, then the Unit ID with **Copy ID**, then a calm next
+   step. Copy the ID *now* (the clipboard is free). Once the phone is
+   back on the home Wi-Fi, open BlueSignal Cloud
+   (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
+   and tap **Add Device**. If the Unit ID was missed, open
+   `http://<pi-ip>:8080/status` or `http://wqm1-xxxx.local:8080/status`
+   on the home Wi-Fi — that page is read-only identity, not local
+   sign-in, and its **Add in BlueSignal Cloud** button uses the same
+   Add Device URL.
+
+## If something stalls
+
+| What you see | Do this |
+|---|---|
+| No captive page after joining **BlueSignal Setup** | Turn mobile data off. Open `http://192.168.4.1/setup/` (not `:8080`). |
+| Wrong Wi-Fi password, or Connect fails | Wait. **BlueSignal Setup** comes back within about a minute. Rejoin; the page names the failure. Try again. |
+| Need the Unit ID on the home LAN | `http://wqm1-xxxx.local:8080/status` or `http://<lan-ip>:8080/status`. Copy ID, then Add Device. |
+
+The Connect screen says the phone will leave BlueSignal Setup. The
+handoff screen says the phone will switch back to regular Wi-Fi, and
+that BlueSignal Setup will reappear if the unit cannot join. A failed
+join stores the reason before the hotspot is raised again, so the page
+that reopens already says which check failed.
 
 ## When the join counts as success
 
@@ -41,7 +54,9 @@ is raised again, so it is already there when the phone rejoins.
 
 1. `wlan0` is associated to the SSID the installer chose (not the setup hotspot).
 2. `wlan0` has a usable IPv4 address from the router. A link-local address
-   (`169.254.x`) is not one.
+   (`169.254.x`) is not one, and neither is the setup hotspot address
+   (`192.168.4.1`). A success writes that live station IP, never the AP
+   address.
 3. The unit can reach that network's gateway (TCP/443 or TCP/80, including
    a refusal, which means the host answered) or a DNS server (a UDP query).
 4. BlueSignal answers over HTTPS (`reach_bluesignal`). Gateway/DNS is
@@ -75,7 +90,7 @@ and raise the setup hotspot instead. The setup join is stricter.
 | Piece | File |
 |---|---|
 | Captive DNS (`address=/#/192.168.4.1`, DHCP option 114) and DHCP `192.168.4.10-254` | `utils/captive_portal.dnsmasq_ap_config`, written at AP start to `/run/wqm1/dnsmasq-ap.conf` and served by `wqm1-setup-dnsmasq.service` bound to `wlan0`. Stopped before a station join. |
-| Port 80 Wi-Fi page, hotspot only | `utils/captive_portal` serves the page and `/api/*` itself; every sentence is in `utils/setup_copy` (English, Spanish). `systemd/bluesignal-captive-portal.service` (install user + `CAP_NET_BIND_SERVICE`). Nothing is proxied to 8080 (install plan §4). Closes when the station joins. |
+| Port 80 Wi-Fi page, hotspot only | `utils/captive_portal` serves the page and `/api/*` itself; every sentence is in `utils/setup_copy` (English, Spanish). Pre-Connect is Wi-Fi only; post-Connect is the handoff panel (Connecting, Copy ID, Add Device URL). `systemd/bluesignal-captive-portal.service` (install user + `CAP_NET_BIND_SERVICE`). Nothing is proxied to 8080 (install plan §4). Closes when the station joins. |
 | The page's join and rescan, as root | `utils/join_service`, `systemd/bluesignal-wifi-join.service`: a local socket at `/run/bluesignal/wifi-join.sock` (0600, install user). The join is `utils/join` (one at a time, result in `join-state.json`). |
 | Scan list for the page | `utils/netctl.write_scan_cache`, taken before the setup network comes up, at `/run/bluesignal/scan.json`; a rescan is `iw dev wlan0 scan ap-force` and keeps the old list if that fails |
 | Service Window, still on 8080 | `service_window` — closed to the setup network since install plan §3 |

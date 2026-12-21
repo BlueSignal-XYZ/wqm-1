@@ -48,16 +48,18 @@ Install Raspberry Pi Imager from raspberrypi.com/software if the Mac doesn't
 have it.
 
 1. Put the microSD card in the Mac (16 GB is what we use).
-2. **Choose Device:** the board you have: Raspberry Pi Zero (for a Zero W),
-   Raspberry Pi Zero 2 W, Raspberry Pi 3 or Raspberry Pi 4. The file is the
-   same for all four.
+2. **Choose Device:** the board you have. **Raspberry Pi 4** and
+   **Raspberry Pi Zero 2 W** both take this same `wqm1-pi-zero-<commit>.img.xz`
+   file (so do a Zero W and a Pi 3). Pick the board in the list, then use that
+   one file. A Pi 5 is the other file, `wqm1-pi-5-<commit>.img.xz`.
 3. **Choose OS:** scroll to the bottom, pick **Use custom**, and select the
    `.img.xz`.
 4. **Choose Storage:** the SD card. Check the size so it isn't another disk.
 5. **Next.** When Imager offers OS customisation (hostname, user, Wi-Fi), choose
    **No**, or skip every step. Customisation writes its own Wi-Fi and user over
    the card's setup files. The unit would then join that Wi-Fi instead of
-   raising its setup network, and the card would carry a password.
+   raising its setup network, and the card would carry a password. **No** is
+   required for both a Pi 4 and a Zero 2 W.
 6. Confirm the erase. Imager writes the card, then reads it back to verify it.
    Wait for **Write Successful**. Don't pull the card while it says
    *Verifying*. Imager ejects the card when it's done.
@@ -96,11 +98,35 @@ touch /Volumes/bootfs/burnin && cd ~ && diskutil eject /Volumes/bootfs
 3. The green light on the Pi stops blinking once Linux starts. `config.txt`
    turns it off. A light that isn't blinking does not mean the card isn't
    being read.
-4. The setup network appears on your phone. Its name is the *Setup network*
-   line on the card label.
+4. The setup network appears on your phone: **BlueSignal Setup**. Open,
+   no password, the same name on every unit (the *Setup network* line on
+   the card label). It is not a per-unit name.
 
-The installer checklist from here (join the site Wi-Fi, claim, first
-reading) is [flash-and-verify.md](flash-and-verify.md).
+## 5b. Phone: Wi-Fi, Copy ID, Cloud
+
+The Wi-Fi page should open by itself (captive portal on port 80). If it
+does not, stay on **BlueSignal Setup** and open
+`http://192.168.4.1/setup/`.
+
+1. **Pre-Connect.** Pick the site Wi-Fi, paste or type the password, tap
+   **Connect**. That screen is Wi-Fi only. Do not copy the Unit ID yet —
+   a password already on the clipboard would be overwritten. No QR, no
+   Cloud button.
+2. **Post-Connect.** The same sheet stays on screen while the hotspot
+   drops: spinner + **Connecting to &lt;SSID&gt;**, then the Unit ID with
+   **Copy ID**, then a calm next step. Copy the ID *now*.
+3. **Cloud.** Once the phone is back on the site Wi-Fi, open
+   [cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add
+   Device**, or
+   `https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`.
+4. **On the LAN later.** `http://wqm1-xxxx.local:8080/status` (last four
+   of the Unit ID) or `http://<lan-ip>:8080/status`. Read-only identity;
+   **Add in BlueSignal Cloud** uses the same Add Device URL.
+
+A failed join brings **BlueSignal Setup** back within about a minute.
+Rejoin it; the page already says which check failed. The longer installer
+checklist is [flash-and-verify.md](flash-and-verify.md). Phone screens:
+[site-flow-v2.md](site-flow-v2.md).
 
 ## 6. No setup network after 10 minutes
 
@@ -121,7 +147,16 @@ cat /Volumes/bootfs/wqm1-status.txt
 | `COMMISSION: FAIL: adc faulted` | The analog board did not answer. | Expected on a bench Pi with no HAT, or a HAT with no 24 V. On a full unit: reseat the HAT and power it from 24 V. |
 | `station: ok <ip>` | The unit joined a Wi-Fi saved on the card, so it doesn't raise the setup network. | The card was customised in Imager. Write it again and choose **No** to customisation. |
 | `power: undervoltage seen` | Weak supply or cable. | Use a better supply and a short cable. |
-| `COMMISSION: READY` | The unit is fine. | Look for the network name from the card label again, and give the phone a minute to rescan. |
+| `COMMISSION: READY` | The unit is fine. | Look for **BlueSignal Setup** again, and give the phone a minute to rescan. |
+
+## 7. Phone and LAN (after the card has booted)
+
+| What you see | Do this |
+|---|---|
+| Joined **BlueSignal Setup**, but no Wi-Fi page | Turn mobile data off. Stay on that network. Open `http://192.168.4.1/setup/` (not `:8080`). |
+| Wrong Wi-Fi password, or the join fails | Wait. **BlueSignal Setup** comes back within about a minute. Rejoin it. The page names the failure (password, not found, no address, no internet). Fix that and tap **Connect** again. |
+| Need the Unit ID after the phone left the setup network | On the home Wi-Fi, open `http://wqm1-xxxx.local:8080/status` (last four of the Unit ID) or `http://<lan-ip>:8080/status`. Copy ID there, then **Add in BlueSignal Cloud**. |
+| Setup network never appears | Section 6 above (`wqm1-status.txt`). The usual cause is Imager OS customisation — write the card again and choose **No**. |
 
 ## For people building cards
 

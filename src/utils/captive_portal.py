@@ -10,15 +10,18 @@ page itself:
 
 * ``GET /`` and ``GET /setup/``: the Wi-Fi page. One HTML document with its
   CSS and JS inline, no external request, English or Spanish from
-  ``Accept-Language``. Every sentence is in ``utils.setup_copy``. The Unit
-  ID, a Copy ID control, and a BlueSignal Cloud claim link stay on the page
-  through the connecting/handoff panel.
+  ``Accept-Language``. Every sentence is in ``utils.setup_copy``. Before
+  Connect the page is Wi-Fi only (no copy-ID prompt, no Cloud button, no
+  QR). After Connect the handoff panel shows Connecting to the network,
+  then the Unit ID with Copy ID, then a calm next step for BlueSignal Cloud.
 * ``GET /api/networks``: the cached scan (``netctl.read_scan_cache``).
 * ``POST /api/rescan``: refresh that cache without dropping the setup
   network.
 * ``POST /api/join`` ``{ssid, password, hidden, keep_space, trim_ack}``:
   validated here, then started by ``utils.join_service``.
 * ``GET /api/state``: the last join (``utils.join.read_state``).
+* ``GET /fonts/outfit.woff2``: the bundled Outfit font (same file Flask
+  serves on 8080). Offline, same origin, no CDN.
 * Anything else: 404 with one line that links ``/setup/``.
 
 **Nothing is proxied to the Service Window (8080).** A phone on the setup
@@ -29,9 +32,8 @@ No page this process serves reloads itself or replaces its form (I5): the
 page polls ``/api/state`` every 3 s and edits one status line.
 
 From Connect until the join's result, the form is hidden and a handover panel
-says what happens next: BlueSignal Setup turns off and the phone leaves it;
-it comes back within five minutes if the unit cannot join; if it does not
-come back, the unit joined. A poll that does not answer within
+says the phone will switch back to its usual Wi-Fi, and that BlueSignal Setup
+will reappear if the unit cannot join. A poll that does not answer within
 ``POLL_TIMEOUT_MS`` reads as "BlueSignal Setup is off", and after
 ``HANDOVER_GIVE_UP_S`` the panel says the unit is most likely on the network.
 A failure the page sees when the phone is back puts the form back with the
@@ -74,6 +76,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any
+
+from utils.brand import (
+    BRAND_LOCKUP_CSS,
+    BRAND_SANS,
+    CAPTIVE_FONT_PATH,
+    brand_lockup_html,
+    read_outfit_woff2,
+)
 
 logger = logging.getLogger("wqm1.captive_portal")
 
@@ -158,8 +168,8 @@ _SECURITY_HEADERS = (
     (
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-        "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
-        "frame-ancestors 'none'",
+        "connect-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'",
     ),
 )
 
@@ -317,12 +327,12 @@ _API_ROUTES = {
 
 
 def classify_request(path: str, host: str, method: str = "GET") -> str:
-    """``redirect``, ``page``, ``api:<name>`` or ``not_found``.
+    """``redirect``, ``page``, ``font``, ``api:<name>`` or ``not_found``.
 
     Probes redirect even when the Host is our own address. Any other host is
     a name dnsmasq pointed here: redirect, so typing a URL opens the setup
     page instead of whatever that site would have been. On our own address
-    only the page and its four API routes answer (I1).
+    only the page, the local Outfit font, and the four API routes answer (I1).
     """
     if is_probe(path, host):
         return "redirect"
@@ -332,6 +342,8 @@ def classify_request(path: str, host: str, method: str = "GET") -> str:
     verb = (method or "GET").upper()
     if route in PAGE_PATHS and verb in ("GET", "HEAD"):
         return "page"
+    if route == CAPTIVE_FONT_PATH and verb in ("GET", "HEAD"):
+        return "font"
     api = _API_ROUTES.get((verb, route))
     if api:
         return f"api:{api}"
@@ -360,64 +372,73 @@ def cross_site(method: str, headers: Any, host: str) -> bool:
 
 # --- The page ---------------------------------------------------------------
 
-_PAGE_CSS = """
-:root{color-scheme:light}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-background:#f4f7fa;color:#14202b;font-size:17px;line-height:1.45}
-main{max-width:30rem;margin:0 auto;padding:1.5rem 1.1rem 3rem}
-.brand{display:flex;align-items:center;gap:.5rem;color:#3b5266;font-size:.8rem;
-font-weight:650;letter-spacing:.12em;text-transform:uppercase;margin-bottom:1.4rem}
-h1{font-size:1.5rem;margin:0 0 .4rem;letter-spacing:-.01em}
-p{margin:.4rem 0}
-.muted{color:#4a5d6e;font-size:.95rem}
-#status{min-height:1.5em;margin:1rem 0;padding:.75rem .9rem;border-radius:.6rem;
-background:#e3eef8;color:#0d2f4f;font-weight:600}
-#status:empty{display:none}
-fieldset{border:0;margin:1.2rem 0 .4rem;padding:0}
-legend{font-weight:650;margin-bottom:.4rem}
-.net{display:flex;align-items:center;gap:.7rem;padding:.75rem .8rem;background:#fff;
-border:1px solid #d3dde6;border-radius:.6rem;margin:.4rem 0}
-.net input{width:1.2rem;height:1.2rem;flex:none}
-.net .name{flex:1;overflow-wrap:anywhere}
-.net .bars{color:#3b5266;font-family:monospace;letter-spacing:.05em}
-.net.blocked{opacity:.65}
-.net.blocked .why{display:block;font-size:.85rem;color:#7a3b00}
-label.field{display:block;font-weight:650;margin:1rem 0 .3rem}
-input[type=text],input[type=password]{width:100%;font-size:1.05rem;padding:.7rem .75rem;
-border:1px solid #9fb1c1;border-radius:.5rem;background:#fff;color:#14202b}
-.check{display:flex;align-items:center;gap:.5rem;margin:.6rem 0;font-size:.95rem}
-.note{font-size:.95rem;color:#7a3b00;margin:.5rem 0}
-.note:empty{display:none}
-button{font-size:1.05rem;border-radius:.6rem;padding:.8rem 1rem;border:0;cursor:pointer}
-#connect{width:100%;background:#0b5cad;color:#fff;font-weight:650;margin-top:1rem}
-#rescan{background:#e3eaf0;color:#14202b;margin:.4rem 0}
-#handover{margin:1rem 0;padding:1rem 1.1rem;border-radius:.6rem;background:#fff;
-border:1px solid #d3dde6}
-#handover h2{display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .5rem;
-overflow-wrap:anywhere}
-.spin{flex:none;width:1.1rem;height:1.1rem;border-radius:50%;border:.17rem solid #c9d8e6;
-border-top-color:#0b5cad;animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.spin{animation:none}}
-#ho-now{font-weight:600;color:#0d2f4f;overflow-wrap:anywhere}
-#ho-now:empty{display:none}
-#handover ol{margin:.6rem 0 0;padding-left:1.2rem}
-#handover li{margin:.35rem 0}
-.unit-card{margin:0 0 1.1rem;padding:1rem 1.05rem;border-radius:.6rem;
-background:#fff;border:1px solid #d3dde6}
-.unit-card .id-label{font-size:.75rem;font-weight:650;letter-spacing:.08em;
-text-transform:uppercase;color:#3b5266;margin:0 0 .35rem}
-.unit-card .id-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
-.unit-card .id-value{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;
-background:#f4f7fa;border:1px solid #d3dde6;border-radius:.5rem;padding:.55rem .7rem;
-user-select:all;overflow-wrap:anywhere;flex:1}
-#copy-id{background:#e3eaf0;color:#14202b;font-weight:650;padding:.55rem .85rem;
-min-height:2.5rem}
-#cloud-link{display:block;text-align:center;text-decoration:none;background:#0b5cad;
-color:#fff;font-weight:650;padding:.8rem 1rem;border-radius:.6rem;margin:.85rem 0 0}
-.unit-card .muted{margin:.55rem 0 0}
-[hidden]{display:none!important}
+_PAGE_CSS = f"""
+:root{{color-scheme:light;--ink:#0b1220;--body:#4b5563;--muted:#8a93a0;--blue:#2d8cf0;
+--rule:#e5e8ec;--panel:#f7f9fb;--card:#fff}}
+*{{box-sizing:border-box}}
+body{{margin:0;font-family:{BRAND_SANS};background:var(--panel);color:var(--ink);
+font-size:17px;line-height:1.45}}
+main{{max-width:30rem;margin:0 auto;padding:1.5rem 1.1rem 3rem}}
+{BRAND_LOCKUP_CSS}
+h1{{font-size:1.5rem;margin:0 0 .4rem;letter-spacing:-.02em;font-weight:700}}
+p{{margin:.4rem 0}}
+.muted{{color:var(--body);font-size:.95rem}}
+a{{color:var(--blue)}}
+#status{{min-height:1.5em;margin:1rem 0;padding:.75rem .9rem;border-radius:.75rem;
+background:#fff6e8;color:#7a3b00;border:1px solid #ead7a8;font-weight:600}}
+#status:empty{{display:none}}
+fieldset{{border:0;margin:1.2rem 0 .4rem;padding:0}}
+legend{{font-weight:650;margin-bottom:.4rem}}
+.net{{display:flex;align-items:flex-start;gap:.7rem;padding:.75rem .8rem;background:var(--card);
+border:1px solid var(--rule);border-radius:.75rem;margin:.4rem 0}}
+.net input{{width:1.2rem;height:1.2rem;flex:none;margin-top:.15rem}}
+.net .name{{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:.25rem}}
+.net .ssid{{display:block;overflow-wrap:anywhere}}
+.net .why{{display:block;font-size:.82rem;line-height:1.35;color:var(--body);font-weight:500}}
+.net .bars{{display:inline-flex;align-items:flex-end;gap:2px;height:14px;flex:none;
+margin-top:.2rem}}
+.net .bars i{{display:block;width:4px;background:#d5dce3;border-radius:1px}}
+.net .bars i.on{{background:var(--blue)}}
+.net .bars i:nth-child(1){{height:4px}}
+.net .bars i:nth-child(2){{height:7px}}
+.net .bars i:nth-child(3){{height:10px}}
+.net .bars i:nth-child(4){{height:14px}}
+.net.blocked{{opacity:.65}}
+.net.blocked .why{{color:#7a3b00}}
+label.field{{display:block;font-weight:650;margin:1rem 0 .3rem}}
+input[type=text],input[type=password]{{width:100%;font-size:1.05rem;padding:.7rem .75rem;
+border:1px solid #cdd5de;border-radius:.6rem;background:var(--card);color:var(--ink)}}
+.check{{display:flex;align-items:center;gap:.5rem;margin:.6rem 0;font-size:.95rem}}
+.note{{font-size:.95rem;color:#7a3b00;margin:.5rem 0}}
+.note:empty{{display:none}}
+button{{font-size:1.05rem;border-radius:.75rem;padding:.8rem 1rem;border:0;cursor:pointer;
+font-weight:600}}
+#connect{{width:100%;background:var(--blue);color:#fff;margin-top:1rem}}
+#rescan{{background:#eef1f4;color:var(--ink);margin:.4rem 0}}
+#handover{{margin:1rem 0;padding:1rem 1.1rem;border-radius:.75rem;background:var(--card);
+border:1px solid var(--rule)}}
+#handover h2{{display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .5rem;
+overflow-wrap:anywhere;letter-spacing:-.01em}}
+.spin{{flex:none;width:1.25rem;height:1.25rem;border-radius:50%;border:.22rem solid #d7e7f8;
+border-right-color:var(--blue);border-top-color:var(--blue);animation:spin 1s linear infinite}}
+@keyframes spin{{to{{transform:rotate(360deg)}}}}
+@media (prefers-reduced-motion:reduce){{.spin{{animation:none}}}}
+#ho-now{{font-weight:600;color:var(--ink);overflow-wrap:anywhere}}
+#ho-now:empty{{display:none}}
+#ho-status{{color:var(--body);font-size:.95rem;margin:.15rem 0 .85rem}}
+#ho-next{{margin:1rem 0 .35rem}}
+.unit-card{{margin:1rem 0 0;padding:1rem 1.05rem;border-radius:.75rem;
+background:#f4f9ff;border:1px solid var(--rule)}}
+.unit-card .id-label{{font-size:.75rem;font-weight:650;letter-spacing:.08em;
+text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
+.unit-card .id-row{{display:flex;flex-direction:column;align-items:stretch;gap:.55rem}}
+.unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95rem;
+letter-spacing:-.02em;background:var(--card);border:1px solid var(--rule);border-radius:.5rem;
+padding:.55rem .7rem;user-select:all;white-space:nowrap;overflow-x:auto;display:block}}
+#copy-id{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
+min-height:2.5rem;align-self:flex-start}}
+#cloud-link{{color:var(--body);font-weight:500;text-decoration:underline}}
+[hidden]{{display:none!important}}
 """
 
 _PAGE_JS = """
@@ -436,6 +457,7 @@ var notice=document.getElementById("notice");
 var status=document.getElementById("status");
 var form=document.getElementById("form");
 var intro=document.getElementById("intro");
+var heading=document.getElementById("title");
 var hoBox=document.getElementById("handover");
 var hoTitle=document.getElementById("ho-title");
 var hoNow=document.getElementById("ho-now");
@@ -467,6 +489,18 @@ function onPick(){
   otherBox.hidden=!other.checked;
   note.textContent=other.checked?"":noteFor(nets[p.ssid]);
 }
+function barMeter(n){
+  var filled=Math.max(0,Math.min(4,n.bars|0));
+  var bars=document.createElement("span");
+  bars.className="bars";
+  bars.setAttribute("aria-hidden","true");
+  for(var i=0;i<4;i++){
+    var tick=document.createElement("i");
+    if(i<filled) tick.className="on";
+    bars.appendChild(tick);
+  }
+  return bars;
+}
 function row(n){
   var lab=document.createElement("label");
   lab.className="net"+(n.joinable?"":" blocked");
@@ -474,14 +508,16 @@ function row(n){
   r.type="radio";r.name="net";r.value=n.ssid;r.disabled=!n.joinable;
   r.addEventListener("change",onPick);
   var name=document.createElement("span");
-  name.className="name";name.textContent=n.ssid;
+  name.className="name";
+  var ssid=document.createElement("span");
+  ssid.className="ssid";ssid.textContent=n.ssid;
+  name.appendChild(ssid);
   if(n.note){
     var why=document.createElement("span");
-    why.className="why";why.textContent=C[n.note]||"";name.appendChild(why);
+    why.className="why";why.textContent=C[n.note]||"";
+    name.appendChild(why);
   }
-  var bars=document.createElement("span");
-  bars.className="bars";bars.textContent=n.bar_text||"";
-  lab.appendChild(r);lab.appendChild(name);lab.appendChild(bars);
+  lab.appendChild(r);lab.appendChild(name);lab.appendChild(barMeter(n));
   return lab;
 }
 function render(data){
@@ -510,6 +546,7 @@ function handover(ssid){
   if(ho.ssid!==ssid){ho.since=Date.now();ho.away=false;}
   ho.ssid=ssid;
   form.hidden=true;intro.hidden=true;hoBox.hidden=false;
+  if(heading) heading.hidden=true;
   hoTitle.textContent=fmt(C.handover_title,ssid);
   hoNow.textContent="";spin.hidden=false;
   say("");
@@ -518,6 +555,7 @@ function handback(){
   var was=ho.ssid;
   ho.ssid=null;ho.away=false;
   hoBox.hidden=true;form.hidden=false;intro.hidden=false;
+  if(heading) heading.hidden=false;
   return was;
 }
 function gone(){
@@ -630,12 +668,6 @@ if(copyBtn){
 })();
 """
 
-_BRAND_SVG = (
-    '<svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true">'
-    '<path d="M4 8c4-3 12-3 20 0M4 14c4-3 12-3 20 0M4 20c4-3 12-3 20 0" '
-    'fill="none" stroke="#0b5cad" stroke-width="2.2" stroke-linecap="round"/></svg>'
-)
-
 _PAGE_CACHE: dict[str, bytes] = {}
 
 
@@ -652,9 +684,10 @@ def _script_json(value: Any) -> str:
 def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     """The Wi-Fi page in ``lang``. One document, nothing external (I7).
 
-    The Unit ID is on the page (and stays on the connecting/handoff panel)
-    so the installer can copy it before the setup network drops. The Cloud
-    claim link is a user tap after the phone is back on the internet, not a
+    Before Connect the page is only the Wi-Fi form — copying the Unit ID
+    then would wipe a password already on the clipboard (bench, 2026-12-21).
+    After Connect the handoff panel shows the ID with Copy ID, and a quiet
+    Cloud URL. That link is a user tap after the phone has internet, not a
     fetch from this page.
     """
     from utils import setup_copy
@@ -691,17 +724,8 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 </head>
 <body>
 <main>
-<div class="brand">{_BRAND_SVG}BlueSignal</div>
-<h1>{e["title"]}</h1>
-<section id="unit-card" class="unit-card">
-<div class="id-label">{e["unit_id"]}</div>
-<div class="id-row">
-<code id="unit-id" class="id-value">{unit}</code>
-<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
-</div>
-<p class="muted">{e["cloud_note"]}</p>
-<a id="cloud-link" href="{claim}">{e["cloud_register"]}</a>
-</section>
+{brand_lockup_html()}
+<h1 id="title">{e["title"]}</h1>
 <div id="intro">
 <p>{e["lead"]}</p>
 <p class="muted">{e["stay_connected"]}</p>
@@ -709,12 +733,17 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <p id="status" role="status" aria-live="polite"></p>
 <section id="handover" hidden>
 <h2><span class="spin" id="ho-spin" aria-hidden="true"></span><span id="ho-title"></span></h2>
+<p id="ho-status">{e["handover_status"]}</p>
 <p id="ho-now" role="status" aria-live="polite"></p>
-<ol>
-<li>{e["handover_off"]}</li>
-<li>{e["handover_back"]}</li>
-<li>{e["handover_joined"]}</li>
-</ol>
+<div id="unit-card" class="unit-card">
+<div class="id-label">{e["unit_id"]}</div>
+<div class="id-row">
+<code id="unit-id" class="id-value">{unit}</code>
+<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
+</div>
+</div>
+<p class="muted" id="ho-next">{e["cloud_next"]}</p>
+<p class="muted"><a id="cloud-link" href="{claim}">{e["cloud_link"]}</a></p>
 </section>
 <form id="form" novalidate>
 <fieldset>
@@ -756,9 +785,12 @@ def not_found_page() -> bytes:
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        "<title>Not found</title></head><body>"
+        f"<title>Not found</title><style>{_PAGE_CSS}</style></head><body><main>"
+        f"{brand_lockup_html()}"
+        "<h1>Not found</h1>"
+        '<p class="muted">This page is not on the setup network.</p>'
         f'<p><a href="{SETUP_PATH}">Open the Wi-Fi setup page</a></p>'
-        "</body></html>"
+        "</main></body></html>"
     ).encode()
 
 
@@ -1124,6 +1156,8 @@ class PortalHandler(BaseHTTPRequestHandler):
 
             lang = pick_language(self.headers.get("Accept-Language", ""))
             self._send(200, render_page(lang), "text/html; charset=utf-8")
+        elif kind == "font":
+            self._send_font()
         elif kind.startswith("api:"):
             self._api(kind[4:], host)
         else:
@@ -1134,6 +1168,21 @@ class PortalHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         for key, value in _SECURITY_HEADERS:
             self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _send_font(self) -> None:
+        try:
+            body = read_outfit_woff2()
+        except OSError:
+            self._send(404, b"", "text/plain")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "font/woff2")
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD" and body:

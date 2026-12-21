@@ -6,6 +6,21 @@
 
 > Continuous water quality monitoring on a Raspberry Pi Zero 2W — pH, TDS, turbidity and temperature, with LoRaWAN and GPS. Open hardware. Open firmware. Built by [BlueSignal](https://bluesignal.xyz).
 
+## Self-setup quickstart
+
+Flash a card from this repo, join **BlueSignal Setup**, put the unit on your Wi-Fi, add it in Cloud. Same path for a **Raspberry Pi 4** and a **Raspberry Pi Zero 2 W**. Full write-up: [docs/flash-a-card.md](docs/flash-a-card.md). Phone screens: [docs/site-flow-v2.md](docs/site-flow-v2.md).
+
+1. **Get the image.** [Releases](https://github.com/BlueSignal-XYZ/wqm-1/releases) (or **Actions → Card image**) → `wqm1-pi-zero-<commit>.img.xz`. One file for Pi 4 and Zero 2 W. Leave it compressed; Imager reads `.img.xz`.
+2. **Flash.** [Raspberry Pi Imager](https://www.raspberrypi.com/software/) → choose your board → **Use custom** → that file. When Imager offers OS customisation (hostname, user, Wi-Fi), choose **No**. Customisation would hide the setup network.
+3. **Power on.** Card in the Pi. A Zero 2 W sits on the HAT; a Pi 4 uses a straight 40-pin cable, pin 1 to pin 1. Power from the HAT 24 V screw terminal, or from the Pi's own port on the bench — never both. First boot can take up to 10 minutes.
+4. **Join BlueSignal Setup.** Open network, no password, **same name on every unit**. The Wi-Fi page should open by itself. If it does not, stay on that network and open `http://192.168.4.1/setup/`.
+5. **Connect.** Pick your home Wi-Fi, paste or type the password, tap **Connect**. That screen is Wi-Fi only — do not copy the Unit ID yet (it would wipe a password already on the clipboard).
+6. **Copy the ID.** After Connect, the same sheet shows **Connecting to &lt;your network&gt;**, then the Unit ID. Tap **Copy ID**.
+7. **Add in Cloud.** Once the phone is back on your Wi-Fi, open [cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add Device**, or `https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`.
+8. **Find it later.** On the home LAN, `http://wqm1-xxxx.local:8080/status` (last four of the Unit ID) or `http://<lan-ip>:8080/status`.
+
+If the setup network never appears, Connect fails, or you need the Unit ID again, use the table in [docs/flash-a-card.md](docs/flash-a-card.md).
+
 ## What It Is
 
 The WQM-1 is a Raspberry Pi Zero 2W carrier board (120 × 105 mm) designed for continuous, autonomous water quality monitoring. It combines precision analog sensing with long-range wireless connectivity in a field-deployable package.
@@ -130,14 +145,14 @@ sudo apt-get update
 sudo apt-get install -y git
 ```
 
-## Getting Started
+## Getting Started (from Raspberry Pi OS)
 
-Full instructions for deploying the WQM-1 firmware onto a Raspberry Pi
-Zero 2W with the WQM-1 HAT attached.
+The usual path is the **Self-setup quickstart** above: flash the release
+card image, join **BlueSignal Setup**, finish in Cloud. No SSH.
 
-Production bench cards on the Mac mini (golden image, fw2.4.0) follow
+The steps below install firmware onto a stock Raspberry Pi OS Lite card.
+Use them when you are developing on the Pi. Production bench cards follow
 [WQM-1 bench card process (Mac mini), fw2.4.0](docs/getting-started.md#wqm-1-bench-card-process-mac-mini-fw240).
-The steps below are the from-scratch Raspberry Pi Imager path.
 
 ### Prerequisites
 
@@ -261,27 +276,15 @@ it with before/after state, a config and database backup, and a diagnostics run
 
 ### Step 3b — Commission from a phone (no SSH)
 
-Everything in Step 4 can be done from a phone browser instead, and on a new
-unit that is the intended path. Power the unit and join the open network
-**BlueSignal Setup** (no password); the Wi-Fi page opens by itself (or open
-`http://192.168.4.1/setup/`). That page sets only the unit's Wi-Fi; finish
-in BlueSignal Cloud. Until setup is finished the unit serves only
-the wizard on the bench:
-
-| Step | What it settles |
-|------|-----------------|
-| Network | Join the site Wi-Fi **at the final mounting position, enclosure closed**. That finishes setup. There is no PIN. |
-| Identity | Device ID + DevEUI, with a QR code for your install records |
-| Cloud | The unit registers itself; the installer path has no key paste |
-| Sensors | **Which probes are physically fitted** — nothing is sampled until declared |
-| Finish | Go/no-go over sensors, cloud, LoRa, GPS and storage |
-
-Until setup is finished the unit serves only the wizard, and only on its own
-hotspot. After that the local page stays off; owners use BlueSignal Cloud.
-
-> **WiFi credentials can only be set when the card is imaged.** The Service
-> Window is served over the unit's own network connection, so it cannot join a
-> new SSID from its own UI. Decide the site's network before you flash.
+On a card image this is the whole path (see **Self-setup quickstart**).
+Power the unit and join **BlueSignal Setup** (open, no password). The
+Wi-Fi page opens by itself, or open `http://192.168.4.1/setup/`. Pick
+the site Wi-Fi, tap **Connect**, then **Copy ID** on the handoff screen.
+Finish in BlueSignal Cloud: open
+[cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add Device**.
+There is no PIN and no QR on those screens. Until setup is finished the
+unit serves only that page on the hotspot; afterwards owners use Cloud.
+On the home LAN, `http://wqm1-xxxx.local:8080/status` is read-only identity.
 
 For a field install — what to prepare, the on-site order, a go/no-go list and
 the traps — see [docs/install-day-runbook.md](docs/install-day-runbook.md).

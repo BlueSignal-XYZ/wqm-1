@@ -452,3 +452,12 @@ def test_flashing_page_names_the_files_the_workflow_makes():
     assert "wqm1-pi-5-<commit>.img.xz" in page
     assert "Use custom" in page
     assert "customisation" in page
+    assert "Raspberry Pi 4" in page
+    assert "Raspberry Pi Zero 2 W" in page
+    assert "**No**" in page or "choose **No**" in page.lower() or "Choose **No**" in page
+    assert "Copy this ID before" not in page
+    assert "no QR" in page.lower() or "No QR" in page
+    assert "/cloud/commissioning/new?register=" in page
+    assert "http://192.168.4.1/setup/" in page
+    assert "wqm1-xxxx.local:8080/status" in page
+    assert "BlueSignal Setup" in page

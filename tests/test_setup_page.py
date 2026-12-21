@@ -5,7 +5,7 @@ The listener serves the page and its API itself. These tests run it on
 virtual radio (``utils.netsim``) or a cached scan. They pin:
 
 * I7: the page and a join work with nothing else running;
-* I1: nothing but the page and its API answers on port 80;
+* I1: nothing but the page, the local Outfit font, and its API answers on port 80;
 * I5: the page never reloads itself or replaces its form;
 * I2: the typed password reaches no response, log, or file;
 * the same keys in ``setup_copy.en`` and ``setup_copy.es``.
@@ -165,6 +165,8 @@ class TestNothingElseAnswers:
         resp, page = _call(portal, method, path)
         assert resp.status == 404
         assert b'href="/setup/"' in page
+        assert b"BlueSignal XYZ" in page
+        assert b"fonts.googleapis" not in page
         assert resp.getheader("Location") is None
 
     def test_classify_names_only_the_page_and_four_routes(self):
@@ -174,6 +176,9 @@ class TestNothingElseAnswers:
         assert captive_portal.classify_request("/api/state", "192.168.4.1") == "api:state"
         assert captive_portal.classify_request("/api/join", "192.168.4.1", "POST") == "api:join"
         assert captive_portal.classify_request("/api/rescan", "192.168.4.1", "POST") == "api:rescan"
+        font_path = "/fonts/outfit.woff2"
+        assert captive_portal.classify_request(font_path, "192.168.4.1") == "font"
+        assert captive_portal.classify_request(font_path, "192.168.4.1", "HEAD") == "font"
         assert captive_portal.classify_request("/settings", "192.168.4.1") == "not_found"
         assert captive_portal.classify_request("/api/join", "example.com", "POST") == "redirect"
 
@@ -278,7 +283,7 @@ class TestNoReload:
         page = _parse(lang)
         assert page.links == []
         for target in page.srcs:
-            if target.startswith("https://cloud.bluesignal.xyz/claim/"):
+            if target.startswith("https://cloud.bluesignal.xyz/"):
                 continue
             assert not target.startswith(("http:", "https:", "//")), target
         code = "\n".join(page.scripts)
@@ -295,11 +300,81 @@ class TestNoReload:
         assert 'data-copy="' + device_id + '"' in body
         assert cloud_claim_url(device_id) in body
         assert 'id="cloud-link"' in body
+        assert "/cloud/commissioning/new?register=" in body
         assert b"192.168.4.1" not in body.encode()
         # The Cloud link is a user tap after the phone has internet, not a
         # fetch the page makes while it is on the setup network.
-        assert "fetch(" in "\n".join(_parse(lang).scripts)
-        assert 'fetch("https://' not in "\n".join(_parse(lang).scripts)
+        scripts = "\n".join(_parse(lang).scripts)
+        assert "fetch(" in scripts
+        assert 'fetch("https://' not in scripts
+        assert "navigator.clipboard" in scripts
+        assert 'execCommand("copy")' in scripts
+
+    def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
+        """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
+        wiped the Wi-Fi password already on the clipboard."""
+        body = captive_portal.render_page(lang).decode("utf-8")
+        handover = body.split('id="handover"', 1)[1]
+        form = body.split('id="form"', 1)[1].split('id="handover"', 1)[0]
+        intro = body.split('id="intro"', 1)[1].split('id="handover"', 1)[0]
+        assert 'id="unit-card"' in handover
+        assert 'id="copy-id"' in handover
+        assert 'id="unit-card"' not in form
+        assert 'id="copy-id"' not in form
+        assert 'id="copy-id"' not in intro
+        assert "Copy this ID before" not in body
+        assert "Copie este ID antes" not in body
+        assert "qr-wrap" not in body.lower()
+        assert "qr code" not in body.lower()
+        assert "<svg" in body  # brand mark only
+        assert body.count("<svg") == 1
+        assert 'id="handover" hidden' in body
+        assert "<ol>" not in body
+        cloud_css = [
+            line for line in body.split("</style>", 1)[0].splitlines() if "#cloud-link" in line
+        ]
+        assert cloud_css
+        assert "background:#0b5cad" not in "".join(cloud_css)
+
+    def test_brand_lockup_matches_bluesignal_xyz(self, lang):
+        from utils.brand import BRAND_MARK_SVG, BRAND_NAME
+
+        body = captive_portal.render_page(lang).decode("utf-8")
+        assert BRAND_NAME in body
+        assert BRAND_MARK_SVG in body
+        assert 'd="M4 8 C8 5, 16 5, 24 8"' in body
+        assert 'stroke="#2d8cf0"' in body
+        assert "BLUESIGNAL" not in body
+        assert "fonts.googleapis" not in body
+        assert "fonts.gstatic" not in body
+        css = body.split("</style>", 1)[0]
+        assert "@font-face" in css
+        assert "font-family:Outfit" in css
+        assert "url(/fonts/outfit.woff2)" in css
+        assert "font-display:swap" in css
+        assert "'Outfit'" in css
+        brand_rule = css.split(".site-brand{", 1)[1].split("}", 1)[0]
+        assert "text-transform:none" in brand_rule
+        assert "uppercase" not in brand_rule
+        assert "letter-spacing:.12em" not in brand_rule
+
+    def test_signal_bars_are_css_not_font_glyphs(self, lang):
+        """Outfit has no block glyphs, so ▮▯ rendered as tofu on the iPhone sheet."""
+        body = captive_portal.render_page(lang).decode("utf-8")
+        css, _, rest = body.partition("</style>")
+        code = "\n".join(_parse(lang).scripts)
+        assert "bars.textContent" not in code
+        assert "bar_text" not in code
+        assert 'createElement("i")' in code
+        assert 'className="ssid"' in code
+        assert 'className="why"' in code
+        assert "flex-direction:column" in css
+        assert ".net .ssid{display:block" in css
+        assert ".net .why{display:block" in css
+        assert ".net .bars i.on{background:var(--blue)}" in css
+        assert "▮" not in body
+        assert "▯" not in body
+        assert rest  # page continues after CSS
 
 
 class TestHeaders:
@@ -308,6 +383,7 @@ class TestHeaders:
         policy = resp.getheader("Content-Security-Policy") or ""
         assert "default-src 'none'" in policy
         assert "connect-src 'self'" in policy
+        assert "font-src 'self'" in policy
         assert resp.getheader("Cache-Control") == "no-store"
 
     def test_head_has_headers_and_no_body(self, portal):
@@ -315,6 +391,32 @@ class TestHeaders:
         assert resp.status == 200
         assert payload == b""
         assert int(resp.getheader("Content-Length") or 0) > 0
+
+
+class TestOutfitFont:
+    def test_the_portal_serves_the_bundled_woff2(self, portal):
+        from utils.brand import read_outfit_woff2
+
+        body = read_outfit_woff2()
+        resp, payload = _call(portal, "GET", "/fonts/outfit.woff2")
+        assert resp.status == 200
+        assert resp.getheader("Content-Type") == "font/woff2"
+        assert resp.getheader("Cache-Control") == "public, max-age=86400"
+        assert payload[:4] == b"wOF2"
+        assert payload == body
+        head, empty = _call(portal, "HEAD", "/fonts/outfit.woff2")
+        assert head.status == 200
+        assert empty == b""
+        assert int(head.getheader("Content-Length") or 0) == len(body)
+
+    def test_the_404_page_uses_outfit(self, portal):
+        resp, page = _call(portal, "GET", "/no-such-page")
+        assert resp.status == 404
+        html = page.decode("utf-8")
+        assert "url(/fonts/outfit.woff2)" in html
+        assert "font-display:swap" in html
+        assert "'Outfit'" in html
+        assert "fonts.googleapis" not in html
 
 
 # --- Language -------------------------------------------------------------------
@@ -425,6 +527,8 @@ class TestNetworks:
         assert by["Corp"]["joinable"] is False
         assert by["Cafe"]["note"] == "open_network"
         assert by["Cafe"]["joinable"] is True
+        assert isinstance(by["PondHouse"]["bars"], int)
+        assert 0 <= by["PondHouse"]["bars"] <= 4
         assert view["hidden"] is True
         assert view["only_24"] is False
         assert "" not in names

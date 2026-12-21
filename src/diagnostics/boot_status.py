@@ -100,6 +100,23 @@ def status_paths() -> list[Path]:
     return paths
 
 
+def _usable_station_line(line: str) -> str:
+    """Drop a cached ``ok 192.168.4.1`` so the setup AP is never a station IP.
+
+    Imports ``usable_ipv4`` here because ``netctl`` publishes through this
+    module; a top-level import would cycle.
+    """
+    text = (line or "").strip()
+    if not text.startswith("ok "):
+        return text
+    ip = text[3:].strip().split()[0] if text[3:].strip() else ""
+    from utils.netctl import usable_ipv4
+
+    if not usable_ipv4(ip):
+        return ""
+    return f"ok {ip}"
+
+
 def parse_status(text: str) -> dict[str, str]:
     """Parse the key: value lines. Ignores the title and blank lines."""
     found: dict[str, str] = {}
@@ -742,6 +759,7 @@ def write_boot_status(
         station_text = prev["station"]
     else:
         station_text = ""
+    station_text = _usable_station_line(station_text)
     if station_rssi is not None:
         rssi_text = station_rssi
     elif prev.get("station_rssi"):

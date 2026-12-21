@@ -28,7 +28,12 @@ is up.
 `.github/workflows/card-image.yml` (Actions → Card image) builds the card on
 a GitHub runner, labels it (`card-label.py` writes `wqm1-card.txt` on the
 boot partition), checks it (`card.sh check`), and uploads
-`wqm1-pi-zero-<commit>.img.xz` with its sha256. Flashing it:
+`wqm1-pi-zero-<commit>.img.xz` with its sha256. That 32-bit file is what a
+**Raspberry Pi 4** and a **Raspberry Pi Zero 2 W** take on the bench (and
+a Zero W and a Pi 3). Flash it with Raspberry Pi Imager: pick the board,
+**Use custom**, that `.img.xz`, and **No** when Imager offers OS
+customisation. The 64-bit card is optional for those boards and required
+for a Pi 5. Flashing it:
 [docs/flash-a-card.md](../../docs/flash-a-card.md).
 
 ## Base images

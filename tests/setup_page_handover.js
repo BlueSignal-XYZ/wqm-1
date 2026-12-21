@@ -25,6 +25,10 @@ class El {
     this.type = "";
     this.name = "";
     this.className = "";
+    this.attrs = {};
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
   }
   appendChild(child) {
     this.children.push(child);
@@ -181,6 +185,7 @@ async function main() {
   await connect(p);
   check(p.el("form").hidden === true, "the form is hidden after Connect");
   check(p.el("intro").hidden === true, "and so is the pick-a-network intro");
+  check(p.el("title").hidden === true, "the Set up Wi-Fi heading yields to Connecting");
   check(p.el("unit-card").hidden === false, "the Unit ID stays on the connecting screen");
   check(p.el("handover").hidden === false, "the handover panel shows");
   check(p.el("ho-title").textContent === fmt(C.handover_title, SSID), "the panel names the network");
@@ -218,6 +223,7 @@ async function main() {
   check(p.el("handover").hidden === true, "the panel closes on a failure");
   check(p.el("form").hidden === false, "the form is back");
   check(p.el("intro").hidden === false, "with its intro");
+  check(p.el("title").hidden === false, "the Set up Wi-Fi heading is back");
   check(p.el("status").textContent === C.wrong_password, "the reason is shown");
   check(p.el("networks").querySelector("input:checked").value === SSID, "the network is still picked");
 

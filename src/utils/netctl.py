@@ -904,11 +904,12 @@ def _sign_in_verdict() -> str:
         return "unknown"
 
 
-def usable_ipv4(addr: str) -> bool:
-    """True for a DHCP (or static) IPv4 address an installer can reach.
+def usable_host_ipv4(addr: str) -> bool:
+    """True for a unicast IPv4 that can be a gateway or DNS server.
 
-    Link-local ``169.254.x`` is what the stack invents when no one answered
-    DHCP. Loopback, ``0.0.0.0``, and multicast are not a site address either.
+    Link-local ``169.254.x``, loopback, ``0.0.0.0``, and multicast are not.
+    A site router may live at ``192.168.4.1`` — that address is only
+    forbidden as *this unit's* station address (see ``usable_ipv4``).
     """
     text = (addr or "").split("/", 1)[0].strip()
     try:
@@ -916,6 +917,21 @@ def usable_ipv4(addr: str) -> bool:
     except (ValueError, ipaddress.AddressValueError):
         return False
     return not (ip.is_link_local or ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+
+
+def usable_ipv4(addr: str) -> bool:
+    """True for a DHCP (or static) IPv4 address an installer can reach.
+
+    Link-local ``169.254.x`` is what the stack invents when no one answered
+    DHCP. Loopback, ``0.0.0.0``, multicast, and the setup AP address
+    (``192.168.4.1``) are not a site address either. The AP address is the
+    hotspot itself; treating it as a station LAN IP made ``/status`` report
+    ``Station: ok 192.168.4.1`` after a live join (bench, 2026-12-21).
+    """
+    text = (addr or "").split("/", 1)[0].strip()
+    if text == AP_ADDRESS:
+        return False
+    return usable_host_ipv4(addr)
 
 
 def _is_link_local(addr: str) -> bool:
@@ -1053,7 +1069,7 @@ def read_iface_net(iface: str = DEFAULT_WIFI_IFACE) -> dict[str, Any]:
     if rc3 == 0:
         for line in (dns_out or "").splitlines():
             host = line.strip().split("/", 1)[0]
-            if host and host != "--" and usable_ipv4(host):
+            if host and host != "--" and usable_host_ipv4(host):
                 dns.append(host)
     return {
         "ssid": ssid,

@@ -90,14 +90,11 @@
     <label class="inline-check"><input type="checkbox" id="show-password"> Show password</label>
     <label class="inline-check"><input type="checkbox" name="keep_trailing_space" value="on"> The password ends with a space</label>
     {% if on_ap %}
-    <p class="skip-note">This page goes away when you tap Join: the unit turns off its
-    setup network and your phone drops back to its usual connection. If the password
-    is wrong, the router does not give the unit an address, or the unit cannot reach
-    the router, this page comes back and says which one happened. A join can take a
-    couple of minutes; the unit keeps working after this request ends.</p>
+    <p class="skip-note">Your phone leaves this network when you tap Connect. If the unit
+    cannot join, BlueSignal Setup will reappear and this page will say why.</p>
     {% endif %}
     <div class="setup-actions">
-        <button type="submit" name="action" value="join" id="join-button" class="btn btn-primary btn-lg btn-block">Join</button>
+        <button type="submit" name="action" value="join" id="join-button" class="btn btn-primary btn-lg btn-block">Connect</button>
     </div>
     {% if networks %}<p class="skip-note center"><button type="submit" class="link-button" form="rescan-form">Don&rsquo;t see it? Scan again</button></p>{% endif %}
     {% endif %}
@@ -131,7 +128,7 @@
       // Stop a second tap from starting a second join.
       setTimeout(function () {
         join.disabled = true;
-        join.textContent = 'Joining… your phone will reconnect by itself';
+        join.textContent = 'Connecting… your phone will switch by itself';
       }, 0);
     });
   }

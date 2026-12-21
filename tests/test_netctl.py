@@ -998,13 +998,41 @@ class TestJoinWaitsForAnAddress:
         assert reach_gateway_or_dns("127.0.0.1", []) is True
 
     def test_usable_ipv4_rejects_link_local_and_empty(self):
-        from utils.netctl import usable_ipv4
+        from utils.netctl import usable_host_ipv4, usable_ipv4
 
         assert usable_ipv4("192.168.1.50")
         assert usable_ipv4("10.0.0.8")
         assert not usable_ipv4("169.254.1.1")
         assert not usable_ipv4("0.0.0.0")
         assert not usable_ipv4("")
+        assert not usable_ipv4("192.168.4.1")
+        assert not usable_ipv4("192.168.4.1/24")
+        assert usable_host_ipv4("192.168.4.1")
+        assert usable_host_ipv4("192.168.4.1/24")
+        assert not usable_host_ipv4("169.254.1.1")
+        assert not usable_host_ipv4("0.0.0.0")
+
+    def test_read_iface_net_keeps_site_dns_at_ap_address(self, nm):
+        from utils.netctl import read_iface_net
+
+        nm.station = True
+        nm.ipv4 = "192.168.4.50"
+        nm.gateway = "192.168.4.1"
+        nm.dns = "192.168.4.1"
+        snap = read_iface_net()
+        assert snap["usable"] == ["192.168.4.50"]
+        assert snap["gateway"] == "192.168.4.1"
+        assert snap["dns"] == ["192.168.4.1"]
+
+    def test_read_iface_net_drops_ap_address_as_station_ip(self, nm):
+        from utils.netctl import read_iface_net
+
+        nm.station = True
+        nm.ipv4 = "192.168.4.1"
+        nm.dns = "8.8.8.8"
+        snap = read_iface_net()
+        assert snap["usable"] == []
+        assert snap["dns"] == ["8.8.8.8"]
 
     def test_boot_does_not_treat_link_local_as_a_station(self, nm):
         from utils.netctl import ensure_reachable
