@@ -40,17 +40,10 @@ relax_dnsmasq_apparmor() {
 
 relax_dnsmasq_apparmor
 
-# The portal runs as wqm1sim from a copy under /run/wqm1-sim. Still make
-# the workspace and every parent executable so a fallback path works, and
-# make the Python prefix readable for flask/pycryptodome.
-d="$ROOT"
-while [ "$d" != "/" ]; do
-  chmod a+rx "$d"
-  d="$(dirname "$d")"
-done
+# The portal runs as wqm1sim from a copy under /run/wqm1-sim (0755), not
+# from the checkout. Do not chmod the Python prefix: with the system
+# interpreter that can resolve to /usr or /.
 chmod -R a+rX "$ROOT"
-PYPREFIX="$(cd "$(dirname "$PYTHON")/.." && pwd)"
-chmod -R a+rX "$PYPREFIX"
 
 mkdir -p "$ROOT/commission-sim-out"
 chmod 755 "$ROOT/commission-sim-out"

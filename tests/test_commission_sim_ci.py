@@ -87,6 +87,8 @@ def test_run_ci_script_fails_loudly():
     # prove dnsmasq starts, so a confined binary fails the job.
     assert src.count("|| true") == 1
     assert "apparmor_parser" in src
+    assert "PYPREFIX" not in src
+    assert 'chmod -R a+rX "$ROOT"' in src
 
 
 def test_scenarios_cover_pi4_and_zero2w_join_and_recovery():
