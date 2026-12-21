@@ -61,7 +61,7 @@ STOP_BACKOFF_S = 3600
 # After a stale_ts with no server clock, wait at least this long for NTP
 # instead of signing the same wrong ts every second. The Pi Zero W has no RTC.
 STALE_WITHOUT_NTP_S = 60
-PENDING_IDENTITY_MESSAGE = "Reached BlueSignal Cloud. Tap below to add this unit."
+PENDING_IDENTITY_MESSAGE = "Reached BlueSignal Cloud. Add this unit in BlueSignal Cloud."
 
 _CLOCK: Callable[[], float] = time.time
 _active_config_path = DEFAULT_CONFIG_PATH

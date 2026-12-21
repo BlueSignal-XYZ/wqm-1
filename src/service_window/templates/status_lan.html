@@ -33,7 +33,7 @@
 
             <div class="id-block">
                 <div class="id-label">Find it on this Wi-Fi</div>
-                <code class="id-value">{{ mdns_name }}</code>
+                <code class="id-value id-stack">{{ mdns_name }}</code>
                 <p class="skip-note">From a device on the same network, open:</p>
                 <code class="id-value url-value">http://{{ mdns_name }}:8080/status</code>
                 <p class="meta-line">Firmware v{{ fw_version }}{% if hostname %} · host {{ hostname }}{% endif %}</p>

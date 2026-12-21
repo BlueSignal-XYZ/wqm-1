@@ -85,6 +85,9 @@ class TestLanIdentityRecovery:
         assert "Firmware v" in status
         cloud = status.split("cloud-status", 1)[1].split("setup-actions", 1)[0]
         assert " — " not in cloud
+        shared = css.split(".id-value {", 1)[1].split("}", 1)[0]
+        assert "display: block" not in shared
+        assert "width: 100%" not in shared
 
 
 class TestLanStationIp:
@@ -139,7 +142,8 @@ class TestLanStationIp:
         client, _app = _lan_client(tmp_path, mock_hardware, monkeypatch, setup_completed=True)
         body = client.get("/status").get_data(as_text=True)
         assert "Reached BlueSignal Cloud" in body
-        assert "Tap below to add this unit." in body
+        assert "Add this unit in BlueSignal Cloud." in body
+        assert "Tap below" not in body
         assert "Waiting for installer to assign" not in body
         assert "Add in BlueSignal Cloud" in body
         assert "Cloud: pending" in body
