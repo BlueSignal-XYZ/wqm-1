@@ -10,6 +10,8 @@ from __future__ import annotations
 import inspect
 import json
 import math
+import threading
+import time
 import urllib.error
 from datetime import UTC, datetime
 from itertools import count
@@ -28,8 +30,10 @@ from cloud.device_commands import (
     ANALOG_BUFFERS,
     ANALOG_POINT_MAX_SPREAD_V,
     ANALOG_POINT_READS,
+    COMMAND_TYPES,
     HANDLED_COMMANDS_MAX,
     RS485_BUFFER_LABELS,
+    WIFI_SETUP_KEYS,
     WIRE_SENSORS,
     CommandHardware,
     DeviceCommandDispatcher,
@@ -37,7 +41,10 @@ from cloud.device_commands import (
 from cloud.device_hardware import Wqm1CommandHardware
 from sensors.honde import HondeChlorineSensor, HondeMultiSensor, HondeOrpSensor
 from sensors.modbus import ModbusTimeout
+from utils import wifi_change
 from utils.config import ADC_CH_PH, ConfigManager
+from utils.identity import SETUP_SSID
+from utils.wifi_change import WIFI_SETUP_HOLD_S
 
 NOW_MS = 1_700_000_000_000
 FUTURE_MS = NOW_MS + 60_000
@@ -80,6 +87,10 @@ def _rs485(*, op: str, sensor: str, extra_payload: dict | None = None, **fields)
     return _cmd(cmd_type="rs485_config", payload=payload)
 
 
+def _wifi(*, payload: dict | None = None, extra: dict | None = None) -> dict:
+    return _cmd(cmd_type="wifi_setup", payload={} if payload is None else payload, extra=extra)
+
+
 class FakeHardware:
     """Records calls. No relay, breaker, or GPIO methods exist on purpose."""
 
@@ -88,6 +99,8 @@ class FakeHardware:
         self.analog_applied: list[tuple[float, float]] = []
         self.rs485_points: list[str] = []
         self.ops: list[tuple] = []
+        self.wifi_events: list[str] = []
+        self._wifi_pending = False
         self.sensors = [
             {"sensor": name, "address": addr, "enabled": False}
             for addr, name in enumerate(WIRE_SENSORS, start=1)
@@ -128,6 +141,18 @@ class FakeHardware:
 
     def rs485_list(self) -> list[dict]:
         return list(self.sensors)
+
+    def request_wifi_setup(self) -> dict:
+        self.wifi_events.append("request")
+        self._wifi_pending = True
+        return {"openSetup": True, "ssid": SETUP_SSID, "holdS": WIFI_SETUP_HOLD_S}
+
+    def begin_wifi_setup(self) -> None:
+        self.wifi_events.append("ap")
+        self._wifi_pending = False
+
+    def wifi_setup_needs_begin(self) -> bool:
+        return self._wifi_pending
 
     def _upsert(
         self, sensor: str, *, address: int | None = None, enabled: bool | None = None
@@ -264,6 +289,9 @@ class TestDispatcherHasNoActuationPath:
         for needle in ("relay", "breaker", "gpio", "awg"):
             assert all(needle not in n.lower() for n in public), public
         assert "read_ph_adc_volts" in public
+        assert "request_wifi_setup" in public
+        assert "begin_wifi_setup" in public
+        assert "wifi_setup_needs_begin" in public
         params = inspect.signature(CommandHardware.read_ph_adc_volts).parameters
         assert set(params) == {"self"}
 
@@ -1223,6 +1251,221 @@ class TestHandledIdsPersist:
         assert len(hw.voltages) == remaining
 
 
+class TestWifiSetupCommand:
+    def test_empty_payload_is_applied_and_does_not_open_the_ap(self):
+        hw = FakeHardware()
+        out = _dispatch(_wifi(), hw)
+        assert out.status == "applied"
+        assert out.result == {
+            "openSetup": True,
+            "ssid": SETUP_SSID,
+            "holdS": WIFI_SETUP_HOLD_S,
+        }
+        assert "BlueSignal Setup" in out.message
+        assert hw.wifi_events == ["request"]
+        assert out.after_ack == hw.begin_wifi_setup
+        assert not WIFI_SETUP_KEYS
+        assert "wifi_setup" in COMMAND_TYPES
+
+    def test_ssid_and_password_are_rejected_and_never_applied(self):
+        hw = FakeHardware()
+        for payload in (
+            {"ssid": "HomeNet"},
+            {"password": "hunter22"},
+            {"ssid": "HomeNet", "password": "hunter22"},
+            {"channel": 6},
+        ):
+            out = _dispatch(_wifi(payload=payload), hw)
+            assert out.status == "rejected"
+            assert "unexpected" in out.message.lower()
+            assert out.after_ack is None
+        assert hw.wifi_events == []
+
+    def test_redelivery_does_not_keep_after_ack(self):
+        hw = FakeHardware()
+        d = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        cmd = _wifi()
+        first = d.apply(cmd)
+        assert first.status == "applied"
+        assert first.after_ack == hw.begin_wifi_setup
+        first.after_ack()
+        assert hw.wifi_events == ["request", "ap"]
+        second = d.apply(cmd)
+        assert second.status == "applied"
+        assert second.after_ack is None
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_redelivery_keeps_after_ack_until_the_hotspot_opens(self):
+        hw = FakeHardware()
+        d = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        cmd = _wifi()
+        first = d.apply(cmd)
+        assert first.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+        second = d.apply(cmd)
+        assert second.status == "applied"
+        assert second.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+        second.after_ack()
+        third = d.apply(cmd)
+        assert third.after_ack is None
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_new_dispatcher_reattaches_after_ack_from_the_cache(self, tmp_path):
+        cache = tmp_path / "handled-commands.json"
+        hw = FakeHardware()
+        d1 = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS, cache_path=cache)
+        cmd = _wifi()
+        first = d1.apply(cmd)
+        assert first.after_ack == hw.begin_wifi_setup
+        d2 = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS, cache_path=cache)
+        second = d2.apply(cmd)
+        assert second.status == "applied"
+        assert second.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+
+
+class TestWifiSetupAckBeforeAp:
+    def test_result_is_posted_before_the_hotspot_opens(self, mock_hardware):
+        hw = FakeHardware()
+        dispatcher = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        events: list[str] = []
+        cmd = _wifi()
+
+        def post(cmd_id, status, result, message):
+            events.append("ack")
+            assert cmd_id == cmd["id"]
+            assert status == "applied"
+            assert hw.wifi_events == ["request"]
+            return True
+
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [cmd],
+            post_command_result=post,
+            send_event=lambda *a, **k: None,
+        )
+        CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=dispatcher.apply,
+        ).step()
+        assert events == ["ack"]
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_failed_result_post_does_not_open_the_ap_until_retry(self, mock_hardware):
+        hw = FakeHardware()
+        dispatcher = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        posts: list[bool] = []
+        cmd = _wifi()
+
+        def post(*_a, **_k):
+            posts.append(True)
+            return len(posts) > 1
+
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [cmd] if not posts else [],
+            post_command_result=post,
+            send_event=lambda *a, **k: None,
+        )
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=dispatcher.apply,
+        )
+        worker.step()
+        assert hw.wifi_events == ["request"]
+        worker.step()
+        assert len(posts) == 2
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_redelivery_after_failed_post_still_opens_the_ap(self, mock_hardware):
+        hw = FakeHardware()
+        dispatcher = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        posts: list[bool] = []
+        cmd = _wifi()
+
+        def post(*_a, **_k):
+            posts.append(True)
+            return len(posts) >= 3
+
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [cmd],
+            post_command_result=post,
+            send_event=lambda *a, **k: None,
+        )
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=dispatcher.apply,
+        )
+        worker.step()
+        assert hw.wifi_events == ["request"]
+        worker.step()
+        assert len(posts) >= 3
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_terminal_result_drop_does_not_open_the_ap(self, mock_hardware):
+        hw = FakeHardware()
+        dispatcher = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [_wifi()],
+            post_command_result=lambda *_a, **_k: RESULT_POST_DROP,
+            send_event=lambda *a, **k: None,
+        )
+        CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=dispatcher.apply,
+        ).step()
+        assert hw.wifi_events == ["request"]
+
+    def test_resume_does_not_block_the_command_worker(self, mock_hardware, monkeypatch):
+        wifi_change._RESUME_STARTED = False
+        wifi_change.request_wifi_setup()
+        wifi_change.mark_acked()
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_resume(**_kw):
+            started.set()
+            assert release.wait(timeout=5)
+            return {"ok": True}
+
+        monkeypatch.setattr(wifi_change, "resume_wifi_setup", slow_resume)
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [],
+            post_command_result=lambda *_a, **_k: True,
+            send_event=lambda *a, **k: None,
+        )
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=lambda _c: SimpleNamespace(
+                status="rejected", result=None, message="", after_ack=None
+            ),
+        )
+        began = time.monotonic()
+        worker.step()
+        assert time.monotonic() - began < 1.0
+        assert started.wait(timeout=2)
+        release.set()
+
+
 class TestCalibrationDocsImportValues:
     def test_docs_name_imported_buffers_and_models(self):
         pages = (
@@ -1238,3 +1481,6 @@ class TestCalibrationDocsImportValues:
         assert str(ANALOG_POINT_READS) in pages
         assert f"{ANALOG_POINT_MAX_SPREAD_V}" in pages
         assert ADC_CH_PH == 2  # analog point still reads the pH converter channel
+        assert "wifi_setup" in Path("docs/device-commands.md").read_text()
+        assert str(WIFI_SETUP_HOLD_S) in Path("docs/device-commands.md").read_text()
+        assert SETUP_SSID in Path("docs/device-commands.md").read_text()

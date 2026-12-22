@@ -1,11 +1,11 @@
-"""Apply Cloud queued commands for pH calibration and RS485 sensor setup.
+"""Apply Cloud queued commands for pH calibration, RS485 setup, and Change Wi-Fi.
 
 Commands from ``GET .../commands/pending`` enter only through
-``DeviceCommandDispatcher``. The allowed types are ``ph_calibrate`` and
-``rs485_config``. Any other type, extra field, non-finite number, missing
-string ``id``, or expired ``expiresAt`` is rejected with a short plain
-message. This module does not import actuation drivers and does not offer a
-path to them.
+``DeviceCommandDispatcher``. The allowed types are ``ph_calibrate``,
+``rs485_config``, and ``wifi_setup``. Any other type, extra field, non-finite
+number, missing string ``id``, or expired ``expiresAt`` is rejected with a
+short plain message. This module does not import actuation drivers and does
+not offer a path to them. ``wifi_setup`` never accepts an SSID or password.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import logging
 import math
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -26,9 +26,10 @@ from utils.atomic import atomic_write_text
 
 logger = logging.getLogger("wqm1.device_commands")
 
-COMMAND_TYPES = frozenset({"ph_calibrate", "rs485_config"})
+COMMAND_TYPES = frozenset({"ph_calibrate", "rs485_config", "wifi_setup"})
 COMMAND_KEYS = frozenset({"id", "type", "payload", "expiresAt"})
 PH_KEYS = frozenset({"step", "probe", "buffer"})
+WIFI_SETUP_KEYS = frozenset()
 PH_STEPS = frozenset({"start", "point", "finish"})
 PH_PROBES = frozenset({"analog", "rs485_multi"})
 RS485_KEYS = frozenset({"op", "sensor", "address", "newAddress", "enabled"})
@@ -76,12 +77,21 @@ class CommandHardware(Protocol):
 
     def rs485_list(self) -> list[dict[str, Any]]: ...
 
+    def request_wifi_setup(self) -> dict[str, Any]: ...
+
+    def begin_wifi_setup(self) -> None: ...
+
+    def wifi_setup_needs_begin(self) -> bool: ...
+
 
 @dataclass(frozen=True)
 class CommandOutcome:
     status: str
     result: dict[str, Any] | None = None
     message: str = ""
+    # Bound method run by CommandWorker after Cloud has the result. Never
+    # persisted. Redelivery reattaches it while wifi_setup_needs_begin().
+    after_ack: Callable[[], None] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -199,7 +209,7 @@ class DeviceCommandDispatcher:
         self._evict_expired()
         if cmd_id in self._handled:
             self._handled.move_to_end(cmd_id)
-            return self._handled[cmd_id].outcome
+            return self._reattach_wifi_setup(command, self._handled[cmd_id].outcome)
         keep_until = self._keep_until_ms(command.get("expiresAt"))
         unexpected = _unexpected(set(command), COMMAND_KEYS)
         if unexpected:
@@ -227,11 +237,36 @@ class DeviceCommandDispatcher:
         try:
             if cmd_type == "ph_calibrate":
                 outcome = self._ph_calibrate(payload)
-            else:
+            elif cmd_type == "rs485_config":
                 outcome = self._rs485_config(payload)
+            else:
+                outcome = self._wifi_setup(payload)
         except Exception as exc:  # noqa: BLE001 — one failed command must post rejected
             outcome = _rejected(str(exc) or "command failed")
         return self._store(cmd_id, outcome, keep_until)
+
+    def _reattach_wifi_setup(
+        self, command: dict[str, Any], outcome: CommandOutcome
+    ) -> CommandOutcome:
+        """A cached wifi_setup still needs begin_wifi_setup until the AP is up.
+
+        after_ack is not persisted (a completed command must not drop Wi-Fi
+        again). Redelivery of an id whose session is still pending or acked
+        must keep the hook, or Cloud records applied and BlueSignal Setup
+        never opens.
+        """
+        if outcome.status != "applied" or command.get("type") != "wifi_setup":
+            return outcome
+        needs = getattr(self._hardware, "wifi_setup_needs_begin", None)
+        begin = getattr(self._hardware, "begin_wifi_setup", None)
+        if not callable(needs) or not needs() or not callable(begin):
+            return outcome
+        return CommandOutcome(
+            status=outcome.status,
+            result=outcome.result,
+            message=outcome.message,
+            after_ack=begin,
+        )
 
     def _keep_until_ms(self, raw: Any) -> int:
         parsed = _parse_expires_at_ms(raw)
@@ -248,7 +283,12 @@ class DeviceCommandDispatcher:
         if not isinstance(cmd_id, str) or not cmd_id:
             return outcome
         self._evict_expired()
-        self._handled[cmd_id] = _Handled(outcome=outcome, expires_at_ms=keep_until)
+        cached = CommandOutcome(
+            status=outcome.status,
+            result=outcome.result,
+            message=outcome.message,
+        )
+        self._handled[cmd_id] = _Handled(outcome=cached, expires_at_ms=keep_until)
         self._handled.move_to_end(cmd_id)
         self._save_handled()
         return outcome
@@ -457,4 +497,17 @@ class DeviceCommandDispatcher:
         return _applied(
             "RS485 sensor enabled" if op == "enable" else "RS485 sensor disabled",
             {"sensors": sensors},
+        )
+
+    def _wifi_setup(self, payload: dict[str, Any]) -> CommandOutcome:
+        unexpected = _unexpected(set(payload), WIFI_SETUP_KEYS)
+        if unexpected:
+            return _rejected(unexpected)
+        planned = self._hardware.request_wifi_setup()
+        result = planned if isinstance(planned, dict) else {"openSetup": True}
+        return CommandOutcome(
+            status="applied",
+            result=result,
+            message="opening BlueSignal Setup",
+            after_ack=self._hardware.begin_wifi_setup,
         )

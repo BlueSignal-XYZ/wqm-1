@@ -1,10 +1,10 @@
-"""The root half of the port-80 page: join and rescan over a local socket.
+"""The root half of the port-80 page: join, rescan, and Change Wi-Fi.
 
 The page runs as the install user and a join needs root (hostapd, the AP
-address, ``iw scan ap-force``). ``utils.join_service`` accepts two requests
-on a Unix socket only root and the install user may open. These tests run
-the real socket in a temp directory with ``utils.join.start_join`` and the
-scan stubbed.
+address, ``iw scan ap-force``). ``utils.join_service`` accepts join, rescan,
+open_setup, and restore_wifi on a Unix socket only root and the install
+user may open. These tests run the real socket in a temp directory with
+``utils.join.start_join`` and the scan stubbed.
 """
 
 from __future__ import annotations
@@ -208,6 +208,32 @@ class TestRequests:
     def test_checked_again_on_the_root_side(self, started, request_, answer):
         assert join_service.handle_request(request_) == answer
         assert started == []
+
+    def test_open_setup_and_restore_wifi_are_root_radio_ops(self, monkeypatch):
+        from utils import wifi_change
+
+        begins: list[dict] = []
+        restores: list[dict] = []
+        monkeypatch.setattr(
+            wifi_change,
+            "begin_wifi_setup",
+            lambda **kw: begins.append(kw) or {"ok": True, "ssid": "BlueSignal Setup"},
+        )
+        monkeypatch.setattr(
+            wifi_change,
+            "restore_previous_wifi",
+            lambda **kw: restores.append(kw) or {"ok": True, "mode": "station"},
+        )
+        assert join_service.handle_request({"op": "open_setup"}) == {
+            "ok": True,
+            "ssid": "BlueSignal Setup",
+        }
+        assert join_service.handle_request({"op": "restore_wifi"}) == {
+            "ok": True,
+            "mode": "station",
+        }
+        assert begins == [{"watch": True, "radio": True}]
+        assert restores == [{"radio": True}]
 
     def test_a_blank_password_is_an_open_network(self, started):
         join_service.handle_request({"op": "join", "ssid": "Cafe", "password": ""})

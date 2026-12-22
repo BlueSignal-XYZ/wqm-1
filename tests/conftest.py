@@ -119,6 +119,8 @@ def _no_real_bluesignal_probe(monkeypatch, tmp_path):
         monkeypatch.setenv("WQM1_PORTAL_MODE_FILE", str(tmp_path / "captive-portal.mode"))
     if "WQM1_HOTSPOT_GUARD_STATE" not in os.environ:
         monkeypatch.setenv("WQM1_HOTSPOT_GUARD_STATE", str(tmp_path / "hotspot-guard.json"))
+    if "WQM1_WIFI_SETUP_SESSION" not in os.environ:
+        monkeypatch.setenv("WQM1_WIFI_SETUP_SESSION", str(tmp_path / "wifi-setup-session.json"))
     netctl._clear_join_secrets()
     yield
     netctl._clear_join_secrets()
@@ -295,5 +297,11 @@ def _join_register_kicks(monkeypatch):
     before = set(threading.enumerate())
     yield
     for thread in threading.enumerate():
-        if thread.name in {"wqm1-register-kick", "wqm1-wifi-join"} and thread not in before:
+        names = {
+            "wqm1-register-kick",
+            "wqm1-wifi-join",
+            "wqm1-wifi-setup-watch",
+            "wqm1-wifi-setup-resume",
+        }
+        if thread.name in names and thread not in before:
             thread.join(timeout=5)

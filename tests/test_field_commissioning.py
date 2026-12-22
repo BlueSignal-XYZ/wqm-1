@@ -45,7 +45,7 @@ from tests.test_app_workers import FakeDB, FakeSensor, make_settings
 from tests.test_device_onboarding_v2 import VECTOR_DEVICE_ID, _write_seed
 from tests.test_netctl import FakeNm
 from tests.test_ota_agent import DOWNLOAD_URL, Env, FakeOpener, make_bundle, make_target
-from utils import join, netctl
+from utils import join, join_service, netctl, wifi_change
 from utils.atomic import atomic_write_text
 from utils.device_keys import (
     ensure_keypair,
@@ -69,7 +69,7 @@ CLOUD_ANALOG_BUFFERS = frozenset({4.0, 7.0})
 CLOUD_RS485_BUFFERS = frozenset({4.01, 6.86, 9.18})
 CLOUD_RS485_SENSORS = frozenset({"residual_chlorine", "RD-ORP-WE-01", "RD-PETSTS-01"})
 CLOUD_RS485_OPS = frozenset({"add", "set_address", "enable", "disable"})
-CLOUD_COMMAND_TYPES = frozenset({"ph_calibrate", "rs485_config"})
+CLOUD_COMMAND_TYPES = frozenset({"ph_calibrate", "rs485_config", "wifi_setup"})
 CLOUD_PH_STEPS = frozenset({"start", "point", "finish"})
 
 
@@ -602,3 +602,88 @@ class TestOtaHoldAndMidApply:
         text = Path("docs/ota-hold.md").read_text()
         assert "ota_enabled: false" in text
         assert "no over-the-air release reaches a field unit" in text.lower()
+
+
+class TestWifiSetupKeepsCommissioning:
+    def test_keys_site_calibration_and_readings_are_untouched(self, tmp_path, monkeypatch):
+        ensure_keypair()
+        store_http_key("bench-device-key-32chars-long!!")
+        store_register_state({"status": "registered", "device_id": VECTOR_DEVICE_ID})
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "site_id: pond-house\nservice_window:\n  setup_completed: true\n",
+            encoding="utf-8",
+        )
+        cal = tmp_path / "calibration.yaml"
+        cal.write_text("ph_v_at_4: 1.04\nph_v_at_7: 1.50\n", encoding="utf-8")
+        db = tmp_path / "wqm1.db"
+        db.write_bytes(b"SQLite format 3\x00readings-stay")
+
+        key_before = private_key_path().read_bytes()
+        http_before = load_http_key()
+        register_before = load_register_state()
+        config_before = config.read_text(encoding="utf-8")
+        cal_before = cal.read_text(encoding="utf-8")
+        db_before = db.read_bytes()
+
+        monkeypatch.setattr(
+            netctl,
+            "saved_wifi",
+            lambda iface="wlan0": [{"name": "PondHouse", "ssid": "PondHouse"}],
+        )
+        monkeypatch.setattr(netctl, "start_ap", lambda *a, **k: {"ok": True, "ssid": SETUP_SSID})
+        monkeypatch.setattr(netctl, "stop_ap", lambda *a, **k: {"ok": True})
+        monkeypatch.setattr(netctl, "station_connected", lambda iface="wlan0": False)
+        monkeypatch.setattr(netctl, "ap_active", lambda iface="wlan0": True)
+        monkeypatch.setattr(
+            netctl,
+            "_retry_profiles",
+            lambda *a, **k: ({"ok": True, "mode": "station"}, ""),
+        )
+        monkeypatch.setattr(wifi_change, "ensure_portal_service", lambda: {"ok": True})
+        monkeypatch.setattr(join_service, "ensure_join_service", lambda: {"ok": True})
+
+        planned = wifi_change.request_wifi_setup()
+        assert planned["ssid"] == SETUP_SSID
+        assert "password" not in planned
+        session = wifi_change.session_path().read_text(encoding="utf-8")
+        assert "password" not in session
+        assert "hunter" not in session
+
+        opened = wifi_change.begin_wifi_setup(watch=False)
+        assert opened.get("ok") is True
+        restored = wifi_change.restore_previous_wifi(sleep=lambda _s: None)
+        assert restored.get("ok") is True
+
+        assert private_key_path().read_bytes() == key_before
+        assert load_http_key() == http_before
+        assert load_register_state() == register_before
+        assert config.read_text(encoding="utf-8") == config_before
+        assert cal.read_text(encoding="utf-8") == cal_before
+        assert db.read_bytes() == db_before
+        assert "setup_completed: true" in config_before
+
+    def test_timeout_reconnects_to_the_saved_network(self, monkeypatch, tmp_path):
+        fake = FakeNm()
+        fake.saved = ["PondHouse"]
+        fake.station_up_rc = 0
+        monkeypatch.setattr(netctl, "_run", fake.run)
+        monkeypatch.setattr(wifi_change, "ensure_portal_service", lambda: {"ok": True})
+        monkeypatch.setattr(join_service, "ensure_join_service", lambda: {"ok": True})
+        wifi_change.request_wifi_setup()
+        opened = wifi_change.begin_wifi_setup(watch=False)
+        assert opened.get("ok") is True
+        assert fake.ap is True
+        assert wifi_change.session_holds_ap() is True
+        skipped = netctl.retry_saved_station(SETUP_SSID, None, sleep=lambda _s: None)
+        assert skipped == {"skipped": "wifi_setup session"}
+        assert fake.ap is True
+
+        row = wifi_change.read_session()
+        row["deadline"] = 0
+        wifi_change._write_session(row)
+        assert wifi_change.session_holds_ap() is False
+        ended = wifi_change.watch_wifi_setup(sleep=lambda _s: None, clock=lambda: 1.0, poll_s=0)
+        assert ended in {"joined", "expired"}
+        assert fake.ap is False
+        assert fake.station is True

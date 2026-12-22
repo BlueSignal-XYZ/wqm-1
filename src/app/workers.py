@@ -26,6 +26,7 @@ from app.state import StateStore
 from cloud.client import RESULT_POST_DROP
 from cloud.device_commands import HANDLED_COMMANDS_MAX
 from cloud.register import STOP_BACKOFF_S, attempt_register, set_config_path
+from utils import wifi_change
 from utils.config import FIRMWARE_VERSION
 from utils.device_keys import load_http_key, load_register_state
 
@@ -709,7 +710,9 @@ class CommandWorker(Worker):
         self._on_config_version = on_config_version
         self._on_ota_pending = on_ota_pending
         self._apply_device_command = apply_device_command
-        self._unposted_device_results: OrderedDict[str, tuple[str, Any, str]] = OrderedDict()
+        self._unposted_device_results: OrderedDict[
+            str, tuple[str, Any, str, Callable[[], None] | None]
+        ] = OrderedDict()
 
     def interval_s(self) -> float:
         return float(self._settings().command_poll_s)
@@ -750,6 +753,7 @@ class CommandWorker(Worker):
         apply = self._apply_device_command
         if apply is None:
             return
+        self._resume_wifi_setup()
         post = getattr(self._cloud, "post_command_result", None)
         self._retry_unposted_device_results(post)
         fetch = getattr(self._cloud, "fetch_pending_commands", None)
@@ -766,21 +770,45 @@ class CommandWorker(Worker):
             if not isinstance(cmd, dict):
                 continue
             cmd_id = cmd.get("id")
+            after_ack: Callable[[], None] | None = None
             try:
                 outcome = apply(cmd)
                 status = getattr(outcome, "status", "rejected")
                 result = getattr(outcome, "result", None)
                 message = getattr(outcome, "message", "")
+                if status == "applied":
+                    maybe_ack = getattr(outcome, "after_ack", None)
+                    after_ack = maybe_ack if callable(maybe_ack) else None
             except Exception as exc:  # noqa: BLE001 — one bad command must not stop the rest
                 logger.error("Apply device command %s failed: %s", cmd_id, exc)
                 status, result, message = "rejected", None, str(exc)
-            self._deliver_device_result(post, cmd_id, status, result, str(message))
+            self._deliver_device_result(
+                post, cmd_id, status, result, str(message), after_ack=after_ack
+            )
+
+    def _resume_wifi_setup(self) -> None:
+        try:
+            wifi_change.kick_resume_wifi_setup()
+        except Exception:  # noqa: BLE001 — a stuck session must not stall commands
+            logger.exception("Could not resume a wifi_setup window")
+
+    def _coalesce_after_ack(
+        self, cmd_id: str, after_ack: Callable[[], None] | None
+    ) -> Callable[[], None] | None:
+        if callable(after_ack):
+            return after_ack
+        stored = self._unposted_device_results.get(cmd_id)
+        if stored and len(stored) > 3 and callable(stored[3]):
+            return stored[3]
+        return after_ack
 
     def _retry_unposted_device_results(self, post: Any) -> None:
         if not callable(post) or not self._unposted_device_results:
             return
-        for cmd_id, (status, result, message) in list(self._unposted_device_results.items()):
-            self._deliver_device_result(post, cmd_id, status, result, message)
+        for cmd_id, stored in list(self._unposted_device_results.items()):
+            status, result, message, *rest = stored
+            after_ack = rest[0] if rest else None
+            self._deliver_device_result(post, cmd_id, status, result, message, after_ack=after_ack)
 
     def _deliver_device_result(
         self,
@@ -789,15 +817,22 @@ class CommandWorker(Worker):
         status: str,
         result: Any,
         message: str,
+        after_ack: Callable[[], None] | None = None,
     ) -> None:
         if not callable(post) or not isinstance(cmd_id, str) or not cmd_id:
             return
+        after_ack = self._coalesce_after_ack(cmd_id, after_ack)
         posted = post(cmd_id, status, result, message[:200])
         if posted is False:
             if cmd_id not in self._unposted_device_results:
                 while len(self._unposted_device_results) >= HANDLED_COMMANDS_MAX:
                     self._unposted_device_results.popitem(last=False)
-            self._unposted_device_results[cmd_id] = (status, result, message[:200])
+            self._unposted_device_results[cmd_id] = (
+                status,
+                result,
+                message[:200],
+                after_ack,
+            )
             logger.warning(
                 "Result POST for %s failed; will retry the stored result",
                 cmd_id,
@@ -809,6 +844,13 @@ class CommandWorker(Worker):
                 "Result POST for %s dropped (terminal); will not retry",
                 cmd_id,
             )
+            return
+        if callable(after_ack):
+            try:
+                wifi_change.mark_acked()
+                after_ack()
+            except Exception:  # noqa: BLE001 — Cloud already has the result
+                logger.exception("After-ack action for %s failed", cmd_id)
 
 
 class HeartbeatWorker(Worker):

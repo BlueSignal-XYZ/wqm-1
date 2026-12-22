@@ -1,17 +1,19 @@
 """
-The Wi-Fi join and rescan, run as root for the port-80 page (install plan §4).
+The Wi-Fi join, rescan, and Change-Wi-Fi radio work, run as root (install plan §4).
 
 The page (``utils.captive_portal``) runs as the install user so the process
 that parses what a phone sends has no privilege beyond binding port 80. A
 join cannot run there: it stops hostapd, drops 192.168.4.1 and hands
 ``wlan0`` back to NetworkManager, and a rescan while the setup network is up
-is ``iw dev wlan0 scan ap-force``. All of that needs root.
+is ``iw dev wlan0 scan ap-force``. All of that needs root. Opening
+``BlueSignal Setup`` from a Cloud ``wifi_setup`` command is the same radio
+work, so it uses this helper too: ``bluesignal-wqm`` is the install user.
 
-This service is that root half. It accepts exactly two requests, ``join`` and
-``rescan``, on a Unix socket only root and the install user can open (mode
-0600, owned by the install user, and a peer-uid check). It listens on no
-network port. Each request is one JSON line of at most ``MAX_REQUEST`` bytes
-and gets one JSON line back.
+This service is that root half. It accepts ``join``, ``rescan``,
+``open_setup``, and ``restore_wifi`` on a Unix socket only root and the
+install user can open (mode 0600, owned by the install user, and a
+peer-uid check). It listens on no network port. Each request is one JSON
+line of at most ``MAX_REQUEST`` bytes and gets one JSON line back.
 
 The password arrives over the socket, stays in memory, and goes to nmcli as
 one argv element through ``utils.join`` and ``netctl.join_network``. Nothing
@@ -48,6 +50,10 @@ READ_TIMEOUT_S = 2.0
 JOIN_REPLY_TIMEOUT_S = 10.0
 # A rescan in AP mode takes several seconds on a Pi Zero.
 RESCAN_REPLY_TIMEOUT_S = 30.0
+# Scan plus hostapd/dnsmasq. Longer than a rescan: start_ap also disconnects.
+OPEN_SETUP_REPLY_TIMEOUT_S = 60.0
+# stop_ap plus a saved-profile retry (RETRY_STATION_WAIT_S / RETRY_BUDGET_S).
+RESTORE_REPLY_TIMEOUT_S = 120.0
 UNIT_NAME = "bluesignal-wifi-join.service"
 # Requests answered at once, each on its own thread, so a join is never
 # queued behind a rescan that takes 20 s. The callers are the install user
@@ -102,6 +108,16 @@ def handle_request(request: Any) -> dict[str, Any]:
             return {"ok": False, "count": 0}
         with _RESCAN_LOCK:
             return netctl.refresh_scan_cache()
+    if op == "open_setup":
+        # wifi_change imports this module; radio work stays here so the
+        # firmware process (install user) never calls start_ap itself.
+        from utils import wifi_change
+
+        return wifi_change.begin_wifi_setup(watch=True, radio=True)
+    if op == "restore_wifi":
+        from utils import wifi_change
+
+        return wifi_change.restore_previous_wifi(radio=True)
     if op != "join":
         return dict(BAD_REQUEST)
     ssid = request.get("ssid")
@@ -166,6 +182,16 @@ def request_rescan() -> dict[str, Any]:
     return _call({"op": "rescan"}, RESCAN_REPLY_TIMEOUT_S)
 
 
+def request_open_setup() -> dict[str, Any]:
+    """Raise BlueSignal Setup. ``{"ok": True, ...}`` or ``{"error"}``."""
+    return _call({"op": "open_setup"}, OPEN_SETUP_REPLY_TIMEOUT_S)
+
+
+def request_restore_wifi() -> dict[str, Any]:
+    """Tear down BlueSignal Setup and rejoin the saved site network."""
+    return _call({"op": "restore_wifi"}, RESTORE_REPLY_TIMEOUT_S)
+
+
 def _read_line(conn: socket.socket) -> bytes | None:
     """One newline-terminated line, at most ``MAX_REQUEST`` bytes."""
     buf = b""
@@ -220,6 +246,11 @@ def serve_one(conn: socket.socket, owner: tuple[int, int] | None) -> None:
                 logger.info(
                     "Join %s requested: %s", request.get("ssid"), answer.get("state") or answer
                 )
+            elif isinstance(request, dict) and request.get("op") in {
+                "open_setup",
+                "restore_wifi",
+            }:
+                logger.info("%s: %s", request.get("op"), answer)
         conn.sendall((json.dumps(answer) + "\n").encode("utf-8"))
     except Exception:  # noqa: BLE001 - one bad request never stops the service
         logger.exception("Join request failed")
@@ -347,6 +378,12 @@ def main() -> int:
         recover_interrupted_join()
     except Exception:  # noqa: BLE001 - the service still has to answer
         logger.exception("Could not check for an interrupted join")
+    try:
+        from utils.wifi_change import resume_wifi_setup
+
+        resume_wifi_setup(radio=True)
+    except Exception:  # noqa: BLE001 - the service still has to answer
+        logger.exception("Could not resume a wifi_setup window")
     serve(stop=lambda: halt)
     return 0
 

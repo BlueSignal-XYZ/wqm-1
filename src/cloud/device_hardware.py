@@ -1,4 +1,4 @@
-"""Live hardware ports for Cloud pH calibration and RS485 sensor setup.
+"""Live hardware ports for Cloud pH calibration, RS485 setup, and Change Wi-Fi.
 
 Applies commands through the existing ``CalibrationManager.calibrate_ph``
 path and the RS485 probe drivers. Config changes use the same YAML write
@@ -14,6 +14,7 @@ from cloud.device_commands import WIRE_SENSORS
 from sensors.honde import HondeChlorineSensor, HondeMultiSensor, HondeOrpSensor
 from sensors.modbus import ModbusBus
 from service_window.config_editor import update_config
+from utils import wifi_change
 from utils.config import ADC_CH_PH
 
 _PREFIX_ATTR: dict[type, tuple[str, str]] = {
@@ -165,3 +166,12 @@ class Wqm1CommandHardware:
         sync = getattr(self._app, "_sync_sampler", None)
         if callable(sync):
             sync()
+
+    def request_wifi_setup(self) -> dict[str, Any]:
+        return wifi_change.request_wifi_setup()
+
+    def begin_wifi_setup(self) -> None:
+        wifi_change.begin_wifi_setup()
+
+    def wifi_setup_needs_begin(self) -> bool:
+        return wifi_change.needs_begin()
