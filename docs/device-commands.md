@@ -204,12 +204,16 @@ Any key in `payload` is `rejected` with `unexpected field`. `ssid` and
 
 The unit posts `applied` **before** it drops the current Wi-Fi. Ownership,
 device keys, site, calibration and stored readings stay as they are. A
-fresh 2.4 GHz scan is taken before the hotspot comes up. `BlueSignal
+fresh 2.4 GHz scan is taken before the hotspot comes up. The firmware
+process is the install user, so the existing root join helper
+(`utils.join_service`) raises and tears down the hotspot. `BlueSignal
 Setup` stays up for 600 seconds unless the installer submits a new
 network on the page. A successful join saves that network and resumes
 Cloud on it. If the window expires without a successful new join, the
 hotspot comes down and the unit reconnects to the previously saved
-Wi-Fi.
+Wi-Fi. A second `wifi_setup` while the window is open does not cancel
+it. If the firmware or the join helper restarts, an acked or open
+session is resumed from `/run/bluesignal/wifi-setup-session.json`.
 
 ```json
 {

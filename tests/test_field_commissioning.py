@@ -45,7 +45,7 @@ from tests.test_app_workers import FakeDB, FakeSensor, make_settings
 from tests.test_device_onboarding_v2 import VECTOR_DEVICE_ID, _write_seed
 from tests.test_netctl import FakeNm
 from tests.test_ota_agent import DOWNLOAD_URL, Env, FakeOpener, make_bundle, make_target
-from utils import join, netctl, wifi_change
+from utils import join, join_service, netctl, wifi_change
 from utils.atomic import atomic_write_text
 from utils.device_keys import (
     ensure_keypair,
@@ -641,7 +641,7 @@ class TestWifiSetupKeepsCommissioning:
             lambda *a, **k: ({"ok": True, "mode": "station"}, ""),
         )
         monkeypatch.setattr(wifi_change, "ensure_portal_service", lambda: {"ok": True})
-        monkeypatch.setattr(wifi_change, "ensure_join_service", lambda: {"ok": True})
+        monkeypatch.setattr(join_service, "ensure_join_service", lambda: {"ok": True})
 
         planned = wifi_change.request_wifi_setup()
         assert planned["ssid"] == SETUP_SSID
@@ -669,7 +669,7 @@ class TestWifiSetupKeepsCommissioning:
         fake.station_up_rc = 0
         monkeypatch.setattr(netctl, "_run", fake.run)
         monkeypatch.setattr(wifi_change, "ensure_portal_service", lambda: {"ok": True})
-        monkeypatch.setattr(wifi_change, "ensure_join_service", lambda: {"ok": True})
+        monkeypatch.setattr(join_service, "ensure_join_service", lambda: {"ok": True})
         wifi_change.request_wifi_setup()
         opened = wifi_change.begin_wifi_setup(watch=False)
         assert opened.get("ok") is True

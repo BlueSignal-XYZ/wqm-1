@@ -7,6 +7,12 @@ config, calibration and stored readings are not touched. The previous
 Wi-Fi profile stays saved. If nobody joins a new network within
 ``WIFI_SETUP_HOLD_S``, the hotspot comes down and the unit reconnects to
 that saved network.
+
+Raising and tearing down the hotspot needs root. The firmware process
+runs as the install user, so ``begin_wifi_setup`` / ``restore_previous_wifi``
+ask ``utils.join_service`` (the existing root helper) to do the radio work.
+The session file under ``/run/bluesignal`` is how a restart finds an
+acked-but-not-yet-open or already-open window and resumes it.
 """
 
 from __future__ import annotations
@@ -19,11 +25,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from utils import join, netctl
+from utils import join, join_service, netctl
 from utils.atomic import atomic_write_text
 from utils.captive_portal import ensure_portal_service
 from utils.identity import SETUP_SSID
-from utils.join_service import ensure_join_service
 
 logger = logging.getLogger("wqm1.wifi_change")
 
@@ -34,8 +39,11 @@ WATCH_NAME = "wqm1-wifi-setup-watch"
 WATCH_POLL_S = 1.0
 # A Connect tap at the deadline still gets the join budget.
 WATCH_JOIN_GRACE_S = netctl.JOIN_BUDGET_S
+OPEN_STATUSES = frozenset({"open", "acked"})
+DONE_STATUSES = frozenset({"", "joined", "expired", "pending", "aborted"})
 
 _SESSION_LOCK = threading.Lock()
+_BEGIN_LOCK = threading.Lock()
 _WATCH_STARTED = False
 
 
@@ -52,12 +60,17 @@ def session_holds_ap(now: float | None = None) -> bool:
     the installer could join ``BlueSignal Setup``.
     """
     row = read_session()
-    if row.get("status") != "open":
+    if str(row.get("status") or "") != "open":
         return False
     deadline = row.get("deadline")
     if not isinstance(deadline, int | float):
         return False
     return (time.time() if now is None else now) < float(deadline)
+
+
+def needs_begin() -> bool:
+    """True when Cloud was (or will be) acked and BlueSignal Setup is not up."""
+    return str(read_session().get("status") or "") in {"pending", "acked"}
 
 
 def read_session() -> dict[str, Any]:
@@ -69,11 +82,25 @@ def read_session() -> dict[str, Any]:
 
 
 def request_wifi_setup() -> dict[str, Any]:
-    """Record a pending session. Does not drop the current Wi-Fi link."""
+    """Record a pending session. Does not drop the current Wi-Fi link.
+
+    A second command while the window is already open (or acked) must not
+    rewrite the session to ``pending``: that would cancel the hold timer
+    and, if the new result POST then failed, leave no watch running.
+    """
+    row = read_session()
+    status = str(row.get("status") or "")
+    if status in OPEN_STATUSES:
+        return {
+            "openSetup": True,
+            "ssid": SETUP_SSID,
+            "holdS": int(row.get("holdS") or WIFI_SETUP_HOLD_S),
+            "already": True,
+        }
     previous = [
-        {"name": str(row.get("name") or ""), "ssid": str(row.get("ssid") or "")}
-        for row in netctl.saved_wifi()
-        if isinstance(row, dict)
+        {"name": str(item.get("name") or ""), "ssid": str(item.get("ssid") or "")}
+        for item in netctl.saved_wifi()
+        if isinstance(item, dict)
     ]
     _write_session(
         {
@@ -91,29 +118,158 @@ def request_wifi_setup() -> dict[str, Any]:
     }
 
 
-def begin_wifi_setup(*, watch: bool = True) -> dict[str, Any]:
+def mark_acked() -> None:
+    """Persist that Cloud has the result, before the radio drops."""
+    row = read_session()
+    if str(row.get("status") or "") == "pending":
+        _write_session({**row, "status": "acked"})
+
+
+def begin_wifi_setup(*, watch: bool = True, radio: bool = False) -> dict[str, Any]:
     """Scan, raise BlueSignal Setup, and start the hold timer.
 
     Call only after Cloud has the command result. ``start_ap`` takes a fresh
     scan before it disconnects the station, matching the boot-fallback path.
+
+    ``radio=True`` runs hostapd in this process (the root join helper).
+    The firmware process leaves it false and asks that helper over the
+    socket, because ``bluesignal-wqm`` is the install user.
     """
+    if session_holds_ap() and str(read_session().get("status") or "") == "open":
+        if watch:
+            _ensure_watch()
+        return {
+            "ok": True,
+            "already": True,
+            "ssid": SETUP_SSID,
+            "holdS": WIFI_SETUP_HOLD_S,
+        }
+    mark_acked()
+    if not radio and join_service._use_socket():
+        opened = join_service.request_open_setup()
+        if not opened.get("ok"):
+            logger.error(
+                "wifi_setup join helper could not raise %s: %s",
+                SETUP_SSID,
+                opened.get("error") or opened,
+            )
+            if "ok" not in opened:
+                return {"ok": False, "error": str(opened.get("error") or "unavailable")}
+        return opened
+    if not _BEGIN_LOCK.acquire(blocking=False):
+        return {"ok": True, "busy": True, "ssid": SETUP_SSID, "holdS": WIFI_SETUP_HOLD_S}
+    try:
+        return _begin_wifi_setup_radio(watch=watch)
+    finally:
+        _BEGIN_LOCK.release()
+
+
+def restore_previous_wifi(
+    sleep: Any = time.sleep,
+    clock: Any = time.monotonic,
+    *,
+    radio: bool = False,
+) -> dict[str, Any]:
+    """Tear down BlueSignal Setup and reconnect to the saved site network."""
+    if not radio and join_service._use_socket():
+        restored = join_service.request_restore_wifi()
+        if "ok" not in restored and "skipped" not in restored:
+            return {"ok": False, "error": str(restored.get("error") or "unavailable")}
+        return restored
+    if join._lock_held():
+        return {"skipped": "join in progress"}
+    with netctl.wifi_radio_lock(blocking=False) as held:
+        if not held:
+            return {"skipped": "wlan0 in use"}
+        return _restore_previous_wifi_locked(sleep, clock)
+
+
+def resume_wifi_setup(*, radio: bool = False) -> dict[str, Any] | None:
+    """Continue an acked or open window after a process restart.
+
+    ``pending`` is left alone: Cloud has not got the result yet, so the
+    firmware must not drop the station. ``acked`` means the POST landed;
+    raise the hotspot. ``open`` restarts the hold watch, or restores the
+    saved network if the deadline already passed.
+    """
+    row = read_session()
+    status = str(row.get("status") or "")
+    if status == "acked":
+        return begin_wifi_setup(watch=True, radio=radio)
+    if status == "open":
+        if session_holds_ap():
+            if radio or not join_service._use_socket():
+                _ensure_watch()
+            return {"ok": True, "resumed": True, "ssid": SETUP_SSID}
+        return restore_previous_wifi(radio=radio)
+    return None
+
+
+def watch_wifi_setup(
+    sleep: Any = time.sleep,
+    clock: Any = time.time,
+    poll_s: float = WATCH_POLL_S,
+) -> str:
+    """Hold BlueSignal Setup until a new join or the deadline. Returns the end status."""
+    join_grace_until = 0.0
+    while True:
+        row = read_session()
+        status = str(row.get("status") or "")
+        if status in DONE_STATUSES:
+            return status or "idle"
+        if join._lock_held():
+            join_grace_until = max(join_grace_until, time.time() + WATCH_JOIN_GRACE_S)
+            sleep(poll_s)
+            continue
+        if netctl.station_connected() and not netctl.ap_active():
+            _write_session({**row, "status": "joined"})
+            return "joined"
+        deadline = row.get("deadline")
+        now = clock()
+        if isinstance(deadline, int | float) and now >= float(deadline) and now >= join_grace_until:
+            restored = restore_previous_wifi()
+            if restored.get("skipped"):
+                sleep(poll_s)
+                continue
+            return str(read_session().get("status") or "expired")
+        sleep(poll_s)
+
+
+def _begin_wifi_setup_radio(*, watch: bool) -> dict[str, Any]:
     row = read_session()
     previous = row.get("previous") if isinstance(row.get("previous"), list) else None
     if previous is None:
         previous = [
-            {"name": str(p.get("name") or ""), "ssid": str(p.get("ssid") or "")}
-            for p in netctl.saved_wifi()
-            if isinstance(p, dict)
+            {"name": str(item.get("name") or ""), "ssid": str(item.get("ssid") or "")}
+            for item in netctl.saved_wifi()
+            if isinstance(item, dict)
         ]
     ssid, passphrase = netctl.ap_credentials()
     started = netctl.start_ap(ssid, passphrase)
     if not started.get("ok"):
         logger.error("wifi_setup could not raise %s: %s", ssid, started.get("error"))
+        restored = restore_previous_wifi(radio=True)
+        if restored.get("skipped"):
+            # Leave status acked so resume_wifi_setup retries.
+            return started
+        if str(read_session().get("status") or "") == "acked":
+            _write_session(
+                {
+                    **row,
+                    "status": "aborted",
+                    "previous": previous,
+                    "error": str(started.get("error") or "start_ap failed"),
+                }
+            )
+        logger.warning(
+            "wifi_setup: hotspot did not start; previous Wi-Fi %s",
+            "restored" if restored.get("ok") else restored.get("skipped") or restored,
+        )
         return started
     portal = ensure_portal_service()
     if not portal.get("ok"):
         logger.warning("Captive portal service: %s", portal.get("error"))
-    joiner = ensure_join_service()
+    joiner = join_service.ensure_join_service()
     if not joiner.get("ok"):
         logger.warning("Wi-Fi join service: %s", joiner.get("error"))
     _write_session(
@@ -133,19 +289,6 @@ def begin_wifi_setup(*, watch: bool = True) -> dict[str, Any]:
         WIFI_SETUP_HOLD_S,
     )
     return {"ok": True, "ssid": ssid, "holdS": WIFI_SETUP_HOLD_S}
-
-
-def restore_previous_wifi(
-    sleep: Any = time.sleep,
-    clock: Any = time.monotonic,
-) -> dict[str, Any]:
-    """Tear down BlueSignal Setup and reconnect to the saved site network."""
-    if join._lock_held():
-        return {"skipped": "join in progress"}
-    with netctl.wifi_radio_lock(blocking=False) as held:
-        if not held:
-            return {"skipped": "wlan0 in use"}
-        return _restore_previous_wifi_locked(sleep, clock)
 
 
 def _restore_previous_wifi_locked(sleep: Any, clock: Any) -> dict[str, Any]:
@@ -185,33 +328,6 @@ def _restore_previous_wifi_locked(sleep: Any, clock: Any) -> dict[str, Any]:
         "ap": bool(raised.get("ok")),
         "station_failure": last_error or "could not join",
     }
-
-
-def watch_wifi_setup(
-    sleep: Any = time.sleep,
-    clock: Any = time.time,
-    poll_s: float = WATCH_POLL_S,
-) -> str:
-    """Hold BlueSignal Setup until a new join or the deadline. Returns the end status."""
-    join_grace_until = 0.0
-    while True:
-        row = read_session()
-        status = str(row.get("status") or "")
-        if status in {"", "joined", "expired", "pending"}:
-            return status or "idle"
-        if join._lock_held():
-            join_grace_until = max(join_grace_until, time.time() + WATCH_JOIN_GRACE_S)
-            sleep(poll_s)
-            continue
-        if netctl.station_connected() and not netctl.ap_active():
-            _write_session({**row, "status": "joined"})
-            return "joined"
-        deadline = row.get("deadline")
-        now = clock()
-        if isinstance(deadline, int | float) and now >= float(deadline) and now >= join_grace_until:
-            restore_previous_wifi()
-            return str(read_session().get("status") or "expired")
-        sleep(poll_s)
 
 
 def _ensure_watch() -> None:

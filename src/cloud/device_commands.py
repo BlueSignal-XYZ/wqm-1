@@ -81,6 +81,8 @@ class CommandHardware(Protocol):
 
     def begin_wifi_setup(self) -> None: ...
 
+    def wifi_setup_needs_begin(self) -> bool: ...
+
 
 @dataclass(frozen=True)
 class CommandOutcome:
@@ -88,7 +90,7 @@ class CommandOutcome:
     result: dict[str, Any] | None = None
     message: str = ""
     # Bound method run by CommandWorker after Cloud has the result. Never
-    # persisted: a redelivered id must not drop Wi-Fi a second time.
+    # persisted. Redelivery reattaches it while wifi_setup_needs_begin().
     after_ack: Callable[[], None] | None = field(default=None, compare=False, repr=False)
 
 
@@ -207,7 +209,7 @@ class DeviceCommandDispatcher:
         self._evict_expired()
         if cmd_id in self._handled:
             self._handled.move_to_end(cmd_id)
-            return self._handled[cmd_id].outcome
+            return self._reattach_wifi_setup(command, self._handled[cmd_id].outcome)
         keep_until = self._keep_until_ms(command.get("expiresAt"))
         unexpected = _unexpected(set(command), COMMAND_KEYS)
         if unexpected:
@@ -242,6 +244,29 @@ class DeviceCommandDispatcher:
         except Exception as exc:  # noqa: BLE001 — one failed command must post rejected
             outcome = _rejected(str(exc) or "command failed")
         return self._store(cmd_id, outcome, keep_until)
+
+    def _reattach_wifi_setup(
+        self, command: dict[str, Any], outcome: CommandOutcome
+    ) -> CommandOutcome:
+        """A cached wifi_setup still needs begin_wifi_setup until the AP is up.
+
+        after_ack is not persisted (a completed command must not drop Wi-Fi
+        again). Redelivery of an id whose session is still pending or acked
+        must keep the hook, or Cloud records applied and BlueSignal Setup
+        never opens.
+        """
+        if outcome.status != "applied" or command.get("type") != "wifi_setup":
+            return outcome
+        needs = getattr(self._hardware, "wifi_setup_needs_begin", None)
+        begin = getattr(self._hardware, "begin_wifi_setup", None)
+        if not callable(needs) or not needs() or not callable(begin):
+            return outcome
+        return CommandOutcome(
+            status=outcome.status,
+            result=outcome.result,
+            message=outcome.message,
+            after_ack=begin,
+        )
 
     def _keep_until_ms(self, raw: Any) -> int:
         parsed = _parse_expires_at_ms(raw)

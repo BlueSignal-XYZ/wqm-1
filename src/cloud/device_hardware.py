@@ -172,3 +172,6 @@ class Wqm1CommandHardware:
 
     def begin_wifi_setup(self) -> None:
         wifi_change.begin_wifi_setup()
+
+    def wifi_setup_needs_begin(self) -> bool:
+        return wifi_change.needs_begin()

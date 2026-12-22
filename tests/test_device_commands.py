@@ -97,6 +97,7 @@ class FakeHardware:
         self.rs485_points: list[str] = []
         self.ops: list[tuple] = []
         self.wifi_events: list[str] = []
+        self._wifi_pending = False
         self.sensors = [
             {"sensor": name, "address": addr, "enabled": False}
             for addr, name in enumerate(WIRE_SENSORS, start=1)
@@ -140,10 +141,15 @@ class FakeHardware:
 
     def request_wifi_setup(self) -> dict:
         self.wifi_events.append("request")
+        self._wifi_pending = True
         return {"openSetup": True, "ssid": SETUP_SSID, "holdS": WIFI_SETUP_HOLD_S}
 
     def begin_wifi_setup(self) -> None:
         self.wifi_events.append("ap")
+        self._wifi_pending = False
+
+    def wifi_setup_needs_begin(self) -> bool:
+        return self._wifi_pending
 
     def _upsert(
         self, sensor: str, *, address: int | None = None, enabled: bool | None = None
@@ -282,6 +288,7 @@ class TestDispatcherHasNoActuationPath:
         assert "read_ph_adc_volts" in public
         assert "request_wifi_setup" in public
         assert "begin_wifi_setup" in public
+        assert "wifi_setup_needs_begin" in public
         params = inspect.signature(CommandHardware.read_ph_adc_volts).parameters
         assert set(params) == {"self"}
 
@@ -1285,6 +1292,35 @@ class TestWifiSetupCommand:
         assert second.after_ack is None
         assert hw.wifi_events == ["request", "ap"]
 
+    def test_redelivery_keeps_after_ack_until_the_hotspot_opens(self):
+        hw = FakeHardware()
+        d = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        cmd = _wifi()
+        first = d.apply(cmd)
+        assert first.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+        second = d.apply(cmd)
+        assert second.status == "applied"
+        assert second.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+        second.after_ack()
+        third = d.apply(cmd)
+        assert third.after_ack is None
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_new_dispatcher_reattaches_after_ack_from_the_cache(self, tmp_path):
+        cache = tmp_path / "handled-commands.json"
+        hw = FakeHardware()
+        d1 = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS, cache_path=cache)
+        cmd = _wifi()
+        first = d1.apply(cmd)
+        assert first.after_ack == hw.begin_wifi_setup
+        d2 = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS, cache_path=cache)
+        second = d2.apply(cmd)
+        assert second.status == "applied"
+        assert second.after_ack == hw.begin_wifi_setup
+        assert hw.wifi_events == ["request"]
+
 
 class TestWifiSetupAckBeforeAp:
     def test_result_is_posted_before_the_hotspot_opens(self, mock_hardware):
@@ -1343,6 +1379,35 @@ class TestWifiSetupAckBeforeAp:
         assert hw.wifi_events == ["request"]
         worker.step()
         assert len(posts) == 2
+        assert hw.wifi_events == ["request", "ap"]
+
+    def test_redelivery_after_failed_post_still_opens_the_ap(self, mock_hardware):
+        hw = FakeHardware()
+        dispatcher = DeviceCommandDispatcher(hardware=hw, now_ms=lambda: NOW_MS)
+        posts: list[bool] = []
+        cmd = _wifi()
+
+        def post(*_a, **_k):
+            posts.append(True)
+            return len(posts) >= 3
+
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [cmd],
+            post_command_result=post,
+            send_event=lambda *a, **k: None,
+        )
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=dispatcher.apply,
+        )
+        worker.step()
+        assert hw.wifi_events == ["request"]
+        worker.step()
+        assert len(posts) >= 3
         assert hw.wifi_events == ["request", "ap"]
 
     def test_terminal_result_drop_does_not_open_the_ap(self, mock_hardware):

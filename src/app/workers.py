@@ -26,6 +26,7 @@ from app.state import StateStore
 from cloud.client import RESULT_POST_DROP
 from cloud.device_commands import HANDLED_COMMANDS_MAX
 from cloud.register import STOP_BACKOFF_S, attempt_register, set_config_path
+from utils import wifi_change
 from utils.config import FIRMWARE_VERSION
 from utils.device_keys import load_http_key, load_register_state
 
@@ -752,6 +753,7 @@ class CommandWorker(Worker):
         apply = self._apply_device_command
         if apply is None:
             return
+        self._resume_wifi_setup()
         post = getattr(self._cloud, "post_command_result", None)
         self._retry_unposted_device_results(post)
         fetch = getattr(self._cloud, "fetch_pending_commands", None)
@@ -784,6 +786,22 @@ class CommandWorker(Worker):
                 post, cmd_id, status, result, str(message), after_ack=after_ack
             )
 
+    def _resume_wifi_setup(self) -> None:
+        try:
+            wifi_change.resume_wifi_setup()
+        except Exception:  # noqa: BLE001 — a stuck session must not stall commands
+            logger.exception("Could not resume a wifi_setup window")
+
+    def _coalesce_after_ack(
+        self, cmd_id: str, after_ack: Callable[[], None] | None
+    ) -> Callable[[], None] | None:
+        if callable(after_ack):
+            return after_ack
+        stored = self._unposted_device_results.get(cmd_id)
+        if stored and len(stored) > 3 and callable(stored[3]):
+            return stored[3]
+        return after_ack
+
     def _retry_unposted_device_results(self, post: Any) -> None:
         if not callable(post) or not self._unposted_device_results:
             return
@@ -803,6 +821,7 @@ class CommandWorker(Worker):
     ) -> None:
         if not callable(post) or not isinstance(cmd_id, str) or not cmd_id:
             return
+        after_ack = self._coalesce_after_ack(cmd_id, after_ack)
         posted = post(cmd_id, status, result, message[:200])
         if posted is False:
             if cmd_id not in self._unposted_device_results:
@@ -828,6 +847,7 @@ class CommandWorker(Worker):
             return
         if callable(after_ack):
             try:
+                wifi_change.mark_acked()
                 after_ack()
             except Exception:  # noqa: BLE001 — Cloud already has the result
                 logger.exception("After-ack action for %s failed", cmd_id)
