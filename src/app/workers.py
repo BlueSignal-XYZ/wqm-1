@@ -978,11 +978,12 @@ class DeviceRegisterWorker(Worker):
         if due and time.time() < due:
             return
         settings = self._settings()
+        # Pass the provider, not a snapshot: a join can finish during HTTP.
         result = attempt_register(
             api_base=getattr(settings, "cloud_api_base", "") or None,
             config_path=self._config_path,
             fw=FIRMWARE_VERSION,
-            joined=bool(self._joined_provider()) if self._joined_provider else False,
+            joined_provider=self._joined_provider,
         )
         if result.get("status") == "registered" and self._on_api_key:
             key = load_http_key()

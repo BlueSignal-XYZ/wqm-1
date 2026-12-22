@@ -365,12 +365,15 @@ def attempt_register(
     timeout_s: float = REQUEST_TIMEOUT_S,
     force: bool = False,
     joined: bool = False,
+    joined_provider: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """One registration attempt. Persists pending / registered / conflict / error.
 
     ``force`` re-registers the same pk (HTTP key rotation after a key-file wipe).
-    ``joined`` is the radio's current OTAA session: a later register must not
-    replace a DevEUI the unit already joined with.
+    ``joined`` is the radio's OTAA session at persist time: a later register
+    must not replace a DevEUI the unit already joined with.
+    ``joined_provider``, when given, is called after the HTTP response so a
+    join that finished during the request is not treated as unjoined.
     """
     state = load_register_state()
     status_now = str(state.get("status") or "pending")
@@ -400,11 +403,12 @@ def attempt_register(
                 delay=_backoff_for(attempts),
             )
         _persist_http_key(api_key, config_path)
+        live_joined = bool(joined_provider()) if joined_provider is not None else joined
         persist_from_cloud_payload(
             payload,
             config_path=config_path,
             current_dev_eui=get_dev_eui_hex(),
-            joined=joined,
+            joined=live_joined,
         )
         logger.info("Device registered with BlueSignal Cloud")
         return _write_state(

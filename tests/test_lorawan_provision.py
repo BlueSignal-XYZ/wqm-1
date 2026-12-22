@@ -412,6 +412,90 @@ class TestRegisterDeliversCredentials:
         restore_cloud_dev_eui()
         assert get_dev_eui_hex() == "0018B2004B2D47FE"
 
+    def test_register_reads_joined_after_http(self, tmp_path, monkeypatch):
+        """A join that finishes during POST /register must keep the radio DevEUI."""
+        from cloud.register import attempt_register
+        from utils.identity import IDENTITY_FILE_ENV, get_dev_eui_hex, set_runtime_dev_eui
+
+        monkeypatch.setenv(IDENTITY_FILE_ENV, str(tmp_path / "missing.json"))
+        monkeypatch.setattr("utils.identity.get_pi_serial", lambda: "100000004b2d47fe")
+        set_runtime_dev_eui(None)
+        _write_seed(tmp_path)
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("cloud_enabled: true\n")
+        joined = {"value": False}
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                joined["value"] = True
+                return (
+                    b'{"api_key":"issuedkey0123456789ab",'
+                    b'"app_key":"aabbccddeeff00112233445566778899",'
+                    b'"join_eui":"70B3D57ED0000001",'
+                    b'"dev_eui":"FEFFFF00000000AA"}'
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Resp())
+        state = attempt_register(
+            api_base="https://example.test/app",
+            config_path=str(cfg),
+            joined=False,
+            joined_provider=lambda: joined["value"],
+        )
+        assert state["status"] == "registered"
+        written = yaml.safe_load(cfg.read_text())
+        assert written["app_key"] == "aabbccddeeff00112233445566778899"
+        restore_cloud_dev_eui()
+        assert get_dev_eui_hex() == "0018B2004B2D47FE"
+
+    def test_register_worker_does_not_snapshot_joined_before_http(self, tmp_path, monkeypatch):
+        from app.workers import DeviceRegisterWorker
+        from utils.identity import IDENTITY_FILE_ENV, get_dev_eui_hex, set_runtime_dev_eui
+
+        monkeypatch.setenv(IDENTITY_FILE_ENV, str(tmp_path / "missing.json"))
+        monkeypatch.setattr("utils.identity.get_pi_serial", lambda: "100000004b2d47fe")
+        set_runtime_dev_eui(None)
+        _write_seed(tmp_path)
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("cloud_enabled: true\n")
+        joined = {"value": False}
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                joined["value"] = True
+                return (
+                    b'{"api_key":"issuedkey0123456789ab",'
+                    b'"app_key":"aabbccddeeff00112233445566778899",'
+                    b'"join_eui":"70B3D57ED0000001",'
+                    b'"dev_eui":"FEFFFF00000000AA"}'
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Resp())
+        worker = DeviceRegisterWorker(
+            lambda: SimpleNamespace(cloud_api_base="https://example.test/app"),
+            config_path=str(cfg),
+            joined_provider=lambda: joined["value"],
+        )
+        worker.step()
+        restore_cloud_dev_eui()
+        assert get_dev_eui_hex() == "0018B2004B2D47FE"
+
 
 class TestPendingPollDeliversCredentials:
     def test_empty_commands_still_applies_sibling_lorawan(
