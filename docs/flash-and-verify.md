@@ -70,7 +70,7 @@ lease (not `169.254.x`), and the unit reached BlueSignal over HTTPS.
 
 ## 4. Claim and first reading
 
-1. On the post-Connect sheet, **Copy Cloud link** (or **Copy ID**). On
+1. On the post-Connect sheet, **Copy Cloud link**. On
    the home Wi-Fi, paste the copied URL in the browser and tap **Add
    Device**
    (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`).

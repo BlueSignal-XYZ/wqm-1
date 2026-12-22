@@ -149,6 +149,14 @@ class HealthReporter:
             "uptimeS": self.uptime_s(),
             "firmwareVersion": self._firmware_version,
         }
+        # Canonical identity Cloud's Add/claim path requires. Derived from
+        # the host serial on a fresh card (no identity file, no installer
+        # typing). Sent on every heartbeat, including the first check-in.
+        with contextlib.suppress(Exception):
+            from utils.identity import get_dev_eui_hex, get_device_id
+
+            hb["device_id"] = get_device_id()
+            hb["dev_eui"] = get_dev_eui_hex()
         # Which Pi this unit is running on and which name it goes by. The
         # label is the identity; the Pi serial is a hardware attribute, so a
         # warranty Pi swap shows up here as a changed piSerial under an

@@ -143,6 +143,8 @@ class CloudClient:
         self._irrigation_hold_provider = irrigation_hold_provider
         self._sleep = time.sleep  # patchable in tests
         self._now_ms: Callable[[], int] = lambda: int(time.time() * 1000)  # patchable
+        self.last_heartbeat_response: dict[str, Any] | None = None
+        self.last_pending_response: dict[str, Any] | None = None
 
     def set_api_key(self, api_key: str) -> None:
         """Hot-attach a key issued by self-registration."""
@@ -413,8 +415,10 @@ class CloudClient:
         older Cloud that does not serve this route cannot stall the unit.
         """
         if not self._api_base:
+            self.last_pending_response = None
             return []
         status, resp = self._request(self._device_url("commands/pending"), method="GET")
+        self.last_pending_response = resp if status == 200 and isinstance(resp, dict) else None
         if status == 200 and resp:
             cmds = resp.get("commands", [])
             return cmds if isinstance(cmds, list) else []
@@ -459,10 +463,17 @@ class CloudClient:
     # -- v2 telemetry -----------------------------------------------------------
 
     def send_heartbeat(self, payload: dict[str, Any]) -> bool:
-        """POST a heartbeat payload (built by HealthReporter.build_heartbeat)."""
+        """POST a heartbeat payload (built by HealthReporter.build_heartbeat).
+
+        On HTTP 200 the parsed body is stored on ``last_heartbeat_response``
+        so Cloud-issued LoRaWAN credentials can be applied without a second
+        round trip.
+        """
         if not self._api_base:
+            self.last_heartbeat_response = None
             return False
-        status, _ = self._post(self._device_url("heartbeat"), payload)
+        status, resp = self._post(self._device_url("heartbeat"), payload)
+        self.last_heartbeat_response = resp if status == 200 and isinstance(resp, dict) else None
         return status == 200
 
     def send_event(

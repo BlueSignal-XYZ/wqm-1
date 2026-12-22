@@ -50,6 +50,10 @@ class TestHeartbeatBuilder:
         assert "loraRssi" not in hb
         assert "errorCounts" not in hb
         assert "sensorHealth" not in hb
+        from utils.identity import get_dev_eui_hex, get_device_id
+
+        assert hb["device_id"] == get_device_id()
+        assert hb["dev_eui"] == get_dev_eui_hex()
 
     def test_buffer_depth_from_db(self, mock_hardware):
         from utils.health import HealthReporter

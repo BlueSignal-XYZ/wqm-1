@@ -102,7 +102,7 @@ touch /Volumes/bootfs/burnin && cd ~ && diskutil eject /Volumes/bootfs
    no password, the same name on every unit (the *Setup network* line on
    the card label). It is not a per-unit name.
 
-## 5b. Phone: Wi-Fi, Copy ID, Cloud
+## 5b. Phone: Wi-Fi, Copy Cloud link, Cloud
 
 The Wi-Fi page should open by itself (captive portal on port 80). If it
 does not, stay on **BlueSignal Setup** and open
@@ -114,12 +114,13 @@ does not, stay on **BlueSignal Setup** and open
    Cloud button.
 2. **Post-Connect.** The same sheet stays on screen while the hotspot
    drops: spinner + **Connecting to &lt;SSID&gt;**, then the Unit ID with
-   **Copy ID** and **Copy Cloud link**. Copy the Cloud URL *now*. The
+   **Copy Cloud link**. Copy the Cloud URL *now*. The
    sheet cannot open Cloud while the phone is on BlueSignal Setup.
 3. **Cloud.** Once the phone is back on the site Wi-Fi, paste the
    copied URL in the browser
    (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
-   and tap **Add Device**.
+   and tap **Add Device**. The unit then applies the LoRaWAN AppKey
+   Cloud minted — no `/lora` form.
 4. **On the LAN later.** `http://wqm1-xxxx.local:8080/status` (last four
    of the Unit ID) or `http://<lan-ip>:8080/status`. Read-only identity;
    **Add in BlueSignal Cloud** uses the same Add Device URL.

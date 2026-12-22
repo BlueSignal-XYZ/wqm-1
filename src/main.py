@@ -46,6 +46,13 @@ from calibration.calibrate import CalibrationManager
 from cloud import CloudClient
 from cloud.device_commands import DeviceCommandDispatcher
 from cloud.device_hardware import Wqm1CommandHardware
+from cloud.lorawan_provision import (
+    ZERO_APP_KEY,
+    LorawanCredentials,
+    apply_to_mac,
+    persist_from_cloud_payload,
+    restore_cloud_dev_eui,
+)
 from control.irrigation_hold import IrrigationHold
 from control.led import StatusLEDs
 from control.relay import RelayController
@@ -77,7 +84,7 @@ from utils.config import (
 )
 from utils.device_keys import ensure_keypair, load_http_key
 from utils.health import HealthReporter
-from utils.identity import APP_EUI, get_dev_eui, get_device_id
+from utils.identity import APP_EUI, get_dev_eui, get_dev_eui_hex, get_device_id
 from utils.sdnotify import SdNotifier
 from utils.watchdog import FanController, HardwareWatchdog
 
@@ -185,7 +192,10 @@ class WQM1App:
         # not, and 'unsynced' stamped on every reading otherwise.
         self._clock = ClockDiscipline()
 
-        # Device identity (Ed25519 seed lives on the persistent data path)
+        # Device identity (Ed25519 seed lives on the persistent data path).
+        # A Cloud-assigned DevEUI from a previous claim is restored before
+        # the radio is built; a factory identity file still wins.
+        restore_cloud_dev_eui()
         self._device_id = get_device_id()
         self._dev_eui = get_dev_eui()
         try:
@@ -230,6 +240,7 @@ class WQM1App:
         self._adaptive: Any = None
         self._smart_breaker: Any = None
         self._heartbeat_worker: HeartbeatWorker | None = None
+        self._radio_worker: Any = None
         self._cmd_sock: socket.socket | None = None
         self._cmd_thread: threading.Thread | None = None
         self._running = False
@@ -887,7 +898,61 @@ class WQM1App:
             self._config.reload()
         except Exception as e:  # noqa: BLE001 — the 0600 key file is enough to upload
             logger.warning("Config reload after register failed: %s", e)
+        self._apply_cloud_lorawan_from_settings()
         self.publish_boot_status()
+
+    def _on_cloud_lorawan(self, payload: dict[str, Any]) -> None:
+        """Cloud may piggy-back OTAA credentials on register, heartbeat, or pending."""
+        creds = persist_from_cloud_payload(
+            payload,
+            config_path=str(self._config._base_path),
+            current_dev_eui=get_dev_eui_hex(),
+            joined=bool(self._lorawan and self._lorawan.session.joined),
+        )
+        if creds is None:
+            return
+        try:
+            self._config.reload()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Config reload after LoRaWAN provision failed: %s", e)
+        self._apply_cloud_lorawan(creds)
+
+    def _apply_cloud_lorawan_from_settings(self) -> None:
+        settings = self._settings
+        app_key = str(getattr(settings, "app_key", "") or "")
+        if not app_key or app_key.lower() == ZERO_APP_KEY:
+            return
+        app_eui = str(getattr(settings, "app_eui", "") or "") or None
+        if app_eui and app_eui.lower() == "0" * 16:
+            app_eui = None
+        sub = getattr(settings, "lora_sub_band", None)
+        self._apply_cloud_lorawan(
+            LorawanCredentials(
+                app_key=app_key.lower(),
+                app_eui=app_eui.upper() if app_eui else None,
+                dev_eui=get_dev_eui_hex(),
+                lora_sub_band=int(sub) if isinstance(sub, int) else None,
+            )
+        )
+
+    def _apply_cloud_lorawan(self, creds: Any) -> None:
+        if self._lorawan is None:
+            return
+        mac_eui = getattr(self._lorawan, "dev_eui", None)
+        current = (
+            mac_eui.hex().upper()
+            if isinstance(mac_eui, bytes) and len(mac_eui) == 8
+            else get_dev_eui_hex()
+        )
+        changed = apply_to_mac(
+            self._lorawan,
+            creds,
+            current_dev_eui=current,
+            joined=bool(self._lorawan.session.joined),
+        )
+        self._dev_eui = get_dev_eui()
+        if changed and self._radio_worker is not None:
+            self._radio_worker.notify_otaa_ready()
 
     def _build_workers(self) -> list[Worker]:
         sampler_cls: Any = SamplingWorker
@@ -939,26 +1004,26 @@ class WQM1App:
                 )
             )
         if self._lorawan is not None:
-            workers.append(
-                _JoiningRadioWorker(
-                    self._settings_provider,
-                    lorawan=self._lorawan,
-                    radio=self._radio,
-                    db=self._db,
-                    rules=self._rules,
-                    leds=self._leds,
-                    health=self._health,
-                    state=self._state,
-                    persist_session=self._persist_session,
-                    cayenne_encode=cayenne_encode,
-                    fport_app=FPORT_APP,
-                )
+            self._radio_worker = _JoiningRadioWorker(
+                self._settings_provider,
+                lorawan=self._lorawan,
+                radio=self._radio,
+                db=self._db,
+                rules=self._rules,
+                leds=self._leds,
+                health=self._health,
+                state=self._state,
+                persist_session=self._persist_session,
+                cayenne_encode=cayenne_encode,
+                fport_app=FPORT_APP,
             )
+            workers.append(self._radio_worker)
         workers.append(
             DeviceRegisterWorker(
                 self._settings_provider,
                 config_path=str(self._config._base_path),
                 on_api_key=self._on_registered_key,
+                joined_provider=lambda: bool(self._lorawan and self._lorawan.session.joined),
             )
         )
         if self._cloud is not None:
@@ -975,6 +1040,7 @@ class WQM1App:
                         hardware=Wqm1CommandHardware(self),
                         cache_path=Path(self._settings.db_path).with_name("handled-commands.json"),
                     ).apply,
+                    on_pending_response=self._on_cloud_lorawan,
                 )
             )
             self._heartbeat_worker = HeartbeatWorker(
@@ -987,6 +1053,7 @@ class WQM1App:
                 sensor_health_provider=(
                     self._monitor.health if self._monitor is not None else None
                 ),
+                on_heartbeat_response=self._on_cloud_lorawan,
             )
             workers.append(self._heartbeat_worker)
         if self._smart_breaker is not None and self._smart_breaker.vendor == "ableedge":
@@ -1493,10 +1560,14 @@ class _JoiningRadioWorker(RadioWorker):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._join_attempts = 0
+        self._wake = threading.Event()
 
     def interval_s(self) -> float:
         base = super().interval_s()
         if self._lorawan is None or self._lorawan.session.joined:
+            return base
+        ready = getattr(self._lorawan, "has_otaa_key", None)
+        if callable(ready) and not ready():
             return base
         # Join backoff: three attempts at the normal cadence, then doubling up
         # to an hour. An un-gatewayed unit used to burn a DevNonce every
@@ -1505,8 +1576,30 @@ class _JoiningRadioWorker(RadioWorker):
         extra = max(0, self._join_attempts - 3)
         return float(min(base * (2**extra), JOIN_BACKOFF_MAX_S))
 
+    def notify_otaa_ready(self) -> None:
+        """Cloud just delivered an AppKey — join now, do not wait out backoff."""
+        self._join_attempts = 0
+        self._wake.set()
+
+    def _idle(self, stop_event: threading.Event, wait: float) -> None:
+        if self._wake.is_set():
+            self._wake.clear()
+            return
+        if wait <= 0:
+            return
+        deadline = self._clock() + wait
+        while not stop_event.is_set() and not self._wake.is_set():
+            left = deadline - self._clock()
+            if left <= 0:
+                break
+            stop_event.wait(min(left, 0.2))
+        self._wake.clear()
+
     def step(self) -> None:
         if not self._lorawan.session.joined:
+            ready = getattr(self._lorawan, "has_otaa_key", None)
+            if callable(ready) and not ready():
+                return
             self._join_attempts += 1
             logger.info("OTAA join attempt %d", self._join_attempts)
             if self._lorawan.join(timeout_s=10.0):

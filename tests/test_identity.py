@@ -48,6 +48,18 @@ class TestDevEUI:
         eui = get_dev_eui("0000000012345678")
         assert eui[:4] == bytes.fromhex("0018B200")
 
+    def test_hex_form_is_uppercase_16(self, mock_hardware):
+        from utils.identity import get_dev_eui_hex
+
+        assert get_dev_eui_hex("10000000abcdef01") == "0018B200ABCDEF01"
+
+    def test_runtime_cloud_eui_beats_derived_but_not_an_explicit_serial(self, mock_hardware):
+        from utils.identity import get_dev_eui, get_dev_eui_hex, set_runtime_dev_eui
+
+        set_runtime_dev_eui("FEFFFF00000000AA")
+        assert get_dev_eui_hex() == "FEFFFF00000000AA"
+        assert get_dev_eui("10000000abcdef01") == bytes.fromhex("0018B200abcdef01")
+
 
 class TestAppEUI:
     def test_constant(self, mock_hardware):
@@ -190,6 +202,8 @@ class TestHardwareIdentity:
         hw = hardware_identity()
         assert hw == {
             "identitySource": "provisioned",
+            "device_id": "WQM-10001",
+            "dev_eui": "0018B200ABCDEF01",
             "piSerial": "10000000abcdef01",
             "derivedId": "BS-WQM1-0000abcdef01",
         }
@@ -202,6 +216,8 @@ class TestHardwareIdentity:
         hw = identity.hardware_identity()
         assert "piSerial" not in hw
         assert hw["identitySource"] == "derived"
+        assert hw["device_id"] == identity.get_device_id()
+        assert hw["dev_eui"] == identity.get_dev_eui_hex()
 
     def test_heartbeat_carries_it(self, monkeypatch, tmp_path, cpuinfo_serial, mock_hardware):
         from utils import identity
@@ -212,6 +228,8 @@ class TestHardwareIdentity:
         assert hb["piSerial"] == "10000000abcdef01"
         assert hb["derivedId"] == "BS-WQM1-0000abcdef01"
         assert hb["identitySource"] == "derived"
+        assert hb["device_id"] == "BS-WQM1-0000abcdef01"
+        assert hb["dev_eui"] == "0018B200ABCDEF01"
 
 
 class TestApName:
