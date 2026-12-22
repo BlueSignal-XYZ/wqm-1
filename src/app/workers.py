@@ -709,7 +709,9 @@ class CommandWorker(Worker):
         self._on_config_version = on_config_version
         self._on_ota_pending = on_ota_pending
         self._apply_device_command = apply_device_command
-        self._unposted_device_results: OrderedDict[str, tuple[str, Any, str]] = OrderedDict()
+        self._unposted_device_results: OrderedDict[
+            str, tuple[str, Any, str, Callable[[], None] | None]
+        ] = OrderedDict()
 
     def interval_s(self) -> float:
         return float(self._settings().command_poll_s)
@@ -766,21 +768,29 @@ class CommandWorker(Worker):
             if not isinstance(cmd, dict):
                 continue
             cmd_id = cmd.get("id")
+            after_ack: Callable[[], None] | None = None
             try:
                 outcome = apply(cmd)
                 status = getattr(outcome, "status", "rejected")
                 result = getattr(outcome, "result", None)
                 message = getattr(outcome, "message", "")
+                if status == "applied":
+                    maybe_ack = getattr(outcome, "after_ack", None)
+                    after_ack = maybe_ack if callable(maybe_ack) else None
             except Exception as exc:  # noqa: BLE001 — one bad command must not stop the rest
                 logger.error("Apply device command %s failed: %s", cmd_id, exc)
                 status, result, message = "rejected", None, str(exc)
-            self._deliver_device_result(post, cmd_id, status, result, str(message))
+            self._deliver_device_result(
+                post, cmd_id, status, result, str(message), after_ack=after_ack
+            )
 
     def _retry_unposted_device_results(self, post: Any) -> None:
         if not callable(post) or not self._unposted_device_results:
             return
-        for cmd_id, (status, result, message) in list(self._unposted_device_results.items()):
-            self._deliver_device_result(post, cmd_id, status, result, message)
+        for cmd_id, stored in list(self._unposted_device_results.items()):
+            status, result, message, *rest = stored
+            after_ack = rest[0] if rest else None
+            self._deliver_device_result(post, cmd_id, status, result, message, after_ack=after_ack)
 
     def _deliver_device_result(
         self,
@@ -789,6 +799,7 @@ class CommandWorker(Worker):
         status: str,
         result: Any,
         message: str,
+        after_ack: Callable[[], None] | None = None,
     ) -> None:
         if not callable(post) or not isinstance(cmd_id, str) or not cmd_id:
             return
@@ -797,7 +808,12 @@ class CommandWorker(Worker):
             if cmd_id not in self._unposted_device_results:
                 while len(self._unposted_device_results) >= HANDLED_COMMANDS_MAX:
                     self._unposted_device_results.popitem(last=False)
-            self._unposted_device_results[cmd_id] = (status, result, message[:200])
+            self._unposted_device_results[cmd_id] = (
+                status,
+                result,
+                message[:200],
+                after_ack,
+            )
             logger.warning(
                 "Result POST for %s failed; will retry the stored result",
                 cmd_id,
@@ -809,6 +825,12 @@ class CommandWorker(Worker):
                 "Result POST for %s dropped (terminal); will not retry",
                 cmd_id,
             )
+            return
+        if callable(after_ack):
+            try:
+                after_ack()
+            except Exception:  # noqa: BLE001 — Cloud already has the result
+                logger.exception("After-ack action for %s failed", cmd_id)
 
 
 class HeartbeatWorker(Worker):

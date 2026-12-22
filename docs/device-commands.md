@@ -54,9 +54,10 @@ source was not readable from this token, so the server's actual type is
 unverified; the examples on this page and the earlier contract use
 epoch-ms. The unit rejects an expired command and still posts `result`.
 
-Allowed `type` values: `ph_calibrate`, `rs485_config`. Anything else is
-`rejected` with message `unknown type`. Extra fields, non-finite
-numbers, and a missing string `id` are rejected with a plain message.
+Allowed `type` values: `ph_calibrate`, `rs485_config`, `wifi_setup`.
+Anything else is `rejected` with message `unknown type`. Extra fields,
+non-finite numbers, and a missing string `id` are rejected with a plain
+message.
 
 ## `ph_calibrate`
 
@@ -184,6 +185,41 @@ An RS485 result uses the same wire names:
     ]
   },
   "message": "RS485 sensor added"
+}
+```
+
+## `wifi_setup`
+
+Post-commissioning Change Wi-Fi. Cloud sends an empty payload; the unit
+acks while it is still on the site network, then opens the same open
+`BlueSignal Setup` hotspot used at first boot. The SSID and password of
+the new network are typed on the phone, on the unit, never in Cloud.
+
+```json
+{}
+```
+
+Any key in `payload` is `rejected` with `unexpected field`. `ssid` and
+`password` are never accepted.
+
+The unit posts `applied` **before** it drops the current Wi-Fi. Ownership,
+device keys, site, calibration and stored readings stay as they are. A
+fresh 2.4 GHz scan is taken before the hotspot comes up. `BlueSignal
+Setup` stays up for 600 seconds unless the installer submits a new
+network on the page. A successful join saves that network and resumes
+Cloud on it. If the window expires without a successful new join, the
+hotspot comes down and the unit reconnects to the previously saved
+Wi-Fi.
+
+```json
+{
+  "status": "applied",
+  "result": {
+    "openSetup": true,
+    "ssid": "BlueSignal Setup",
+    "holdS": 600
+  },
+  "message": "opening BlueSignal Setup"
 }
 ```
 

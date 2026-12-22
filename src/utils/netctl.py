@@ -2610,6 +2610,11 @@ def retry_saved_station(
     """
     if netsim.is_virtual():
         return {"skipped": "virtual radio"}
+    # wifi_change imports this module; the reverse call is only this skip.
+    from utils.wifi_change import session_holds_ap
+
+    if session_holds_ap():
+        return {"skipped": "wifi_setup session"}
     with wifi_radio_lock(blocking=False) as held:
         if not held:
             return {"skipped": "wlan0 in use"}
