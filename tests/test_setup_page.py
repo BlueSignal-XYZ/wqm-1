@@ -296,12 +296,14 @@ class TestNoReload:
         body = captive_portal.render_page(lang, device_id=device_id).decode("utf-8")
         assert 'id="unit-id"' in body
         assert device_id in body
-        assert 'id="copy-id"' in body
-        assert 'data-copy="' + device_id + '"' in body
+        assert 'id="copy-id"' not in body
+        assert 'data-copy="' + device_id + '"' not in body
         assert cloud_claim_url(device_id) in body
         assert 'id="cloud-link"' in body
         assert 'id="copy-cloud"' in body
         assert 'data-copy="' + cloud_claim_url(device_id) + '"' in body
+        assert body.count('id="copy-cloud"') == 1
+        assert body.count("data-copy=") == 1
         assert "copy_cloud_failed" in body
         assert "/cloud/commissioning/new?register=" in body
         assert f'href="{cloud_claim_url(device_id)}"' in body
@@ -321,7 +323,7 @@ class TestNoReload:
         must not grow the button past a phone-width unit card."""
         css = captive_portal.render_page(lang).decode("utf-8").split("<style>", 1)[1]
         css = css.split("</style>", 1)[0]
-        block = css.split("#copy-id,#copy-cloud", 1)[1].split("}", 1)[0]
+        block = css.split("#copy-cloud", 1)[1].split("}", 1)[0]
         compact = block.replace(" ", "")
         assert "max-width:100%" in compact
         assert "white-space:normal" in compact
@@ -329,14 +331,15 @@ class TestNoReload:
         assert "align-self:flex-start" not in compact
 
     def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
-        """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
-        wiped the Wi-Fi password already on the clipboard."""
+        """Clipboard trap, live bench 2026-12-21: a copy button before Connect
+        wiped the Wi-Fi password already on the clipboard. One copy after
+        Connect: the Cloud URL already carries the Unit ID."""
         body = captive_portal.render_page(lang).decode("utf-8")
         handover = body.split('id="handover"', 1)[1]
         form = body.split('id="form"', 1)[1].split('id="handover"', 1)[0]
         intro = body.split('id="intro"', 1)[1].split('id="handover"', 1)[0]
         assert 'id="unit-card"' in handover
-        assert 'id="copy-id"' in handover
+        assert 'id="copy-id"' not in handover
         assert 'id="copy-cloud"' in handover
         assert 'id="unit-card"' not in form
         assert 'id="copy-id"' not in form

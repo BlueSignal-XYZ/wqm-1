@@ -72,6 +72,19 @@ sys.modules["w1thermsensor"] = _w1
 
 
 @pytest.fixture(autouse=True)
+def _reset_runtime_dev_eui():
+    """A Cloud-assigned DevEUI must not leak from one test into the next."""
+    try:
+        from utils.identity import set_runtime_dev_eui
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    set_runtime_dev_eui(None)
+    yield
+    set_runtime_dev_eui(None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_active_board():
     """A test that pins a board profile must not leak it into the next one."""
     yield

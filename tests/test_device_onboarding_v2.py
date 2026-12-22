@@ -76,7 +76,12 @@ if "releases" in key_path.parts:
     raise SystemExit(f"key path contains releases/: {key_path}")
 
 payload = identity_qr_payload()
-if payload.get("v") != 2 or "pk" not in payload or "device_id" not in payload:
+if (
+    payload.get("v") != 2
+    or "pk" not in payload
+    or "device_id" not in payload
+    or "dev_eui" not in payload
+):
     raise SystemExit(f"bad qr payload: {payload}")
 
 # Offline attempt must persist pending state under the data dir, not the release.
@@ -521,13 +526,14 @@ class TestRegisterClient:
 class TestIdentityQr:
     def test_payload_is_v2_contract(self, tmp_path, monkeypatch):
         from utils.device_keys import identity_qr_payload
-        from utils.identity import get_device_id
+        from utils.identity import get_dev_eui_hex, get_device_id
 
         payload = identity_qr_payload()
         assert payload["v"] == 2
         assert payload["device_id"] == get_device_id()
+        assert payload["dev_eui"] == get_dev_eui_hex()
         assert isinstance(payload["pk"], str)
-        assert set(payload) <= {"v", "device_id", "label", "pk"}
+        assert set(payload) <= {"v", "device_id", "dev_eui", "label", "pk"}
 
     def test_setup_identity_page_has_no_key_paste(self, tmp_path, mock_hardware):
         app = make_app(tmp_path, mock_hardware, open_window=True)
@@ -537,7 +543,8 @@ class TestIdentityQr:
         assert "qr-wrap" not in page.lower()
         assert "qr code" not in page.lower()
         assert "Registration:" in page
-        assert "Copy ID" in page
+        assert "Copy Cloud link" in page
+        assert "Copy ID" not in page
 
 
 class TestSetupOrder:

@@ -262,10 +262,27 @@ def get_device_id(serial: str | None = None) -> str:
     return get_derived_id()
 
 
+# Cloud-assigned DevEUI after claim (IEEE FE-FF-FF for new units, or the
+# derived 0018B200 value the unit already reported). Never overrides a
+# provisioned identity file. Cleared between tests via set_runtime_dev_eui.
+_runtime_dev_eui: str | None = None
+
+
+def set_runtime_dev_eui(dev_eui: str | None) -> None:
+    """Install or clear a Cloud-assigned DevEUI for this process."""
+    global _runtime_dev_eui
+    if dev_eui is None or not str(dev_eui).strip():
+        _runtime_dev_eui = None
+        return
+    text = str(dev_eui).strip().upper()
+    _runtime_dev_eui = text if _DEV_EUI_RE.match(text) else None
+
+
 def get_dev_eui(serial: str | None = None) -> bytes:
     """
     LoRaWAN DevEUI (8 bytes), same precedence as ``get_device_id``:
-    provisioned ``dev_eui`` if the file carries one, else Pi-derived.
+    provisioned ``dev_eui`` if the file carries one, else a Cloud-assigned
+    runtime value, else Pi-derived.
 
     A provisioned file with a serial but no ``dev_eui`` falls back to the
     derived DevEUI for the radio only — the id is still the label.
@@ -275,7 +292,18 @@ def get_dev_eui(serial: str | None = None) -> bytes:
     provisioned = read_provisioned_identity()
     if provisioned is not None and provisioned.get("dev_eui"):
         return bytes.fromhex(str(provisioned["dev_eui"]))
+    if _runtime_dev_eui:
+        return bytes.fromhex(_runtime_dev_eui)
     return get_derived_dev_eui()
+
+
+def get_dev_eui_hex(serial: str | None = None) -> str:
+    """16-character uppercase hex DevEUI for Cloud register, heartbeat, and QR.
+
+    Always derived on a fresh card (no identity file, no installer typing):
+    OUI prefix ``0018B200`` plus the last 8 hex digits of the host serial.
+    """
+    return get_dev_eui(serial).hex().upper()
 
 
 def identity_source() -> str:
@@ -286,10 +314,16 @@ def identity_source() -> str:
 def hardware_identity() -> dict[str, str]:
     """What the heartbeat reports so support can find a unit by either name.
 
+    Always includes ``device_id`` and ``dev_eui`` so a freshly flashed card
+    can be added in Cloud with no installer typing and no factory file.
     ``piSerial`` is omitted on a host with no Pi serial (the fallback zeros
     are not an identity), so the cloud never stores sixteen zeros as a fact.
     """
-    out: dict[str, str] = {"identitySource": identity_source()}
+    out: dict[str, str] = {
+        "identitySource": identity_source(),
+        "device_id": get_device_id(),
+        "dev_eui": get_dev_eui_hex(),
+    }
     pi = get_pi_serial()
     if _PI_SERIAL_RE.match(pi) and pi != FALLBACK_PI_SERIAL:
         out["piSerial"] = pi

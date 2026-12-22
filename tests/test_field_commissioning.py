@@ -11,11 +11,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from urllib.error import HTTPError
 
 from app.state import StateStore
@@ -63,6 +65,10 @@ from utils.wifi_setup import WEAK_RSSI_DBM, block_code, is_weak_rssi
 # Live POST /v2/devices/register {} on 2026-11-02 returned:
 # {"code":"invalid_body","error":"device_id, pk, fw, ts and sig are required."}
 CLOUD_REGISTER_REQUIRED = frozenset({"device_id", "pk", "fw", "ts", "sig"})
+# Live Add on a freshly flashed card (2026-12-22, BS-WQM1-00004b2d47fe)
+# returned "Missing device_id or dev_eui". Firmware always derives both.
+FIRMWARE_REGISTER_ALWAYS = CLOUD_REGISTER_REQUIRED | {"dev_eui"}
+_DEV_EUI_HEX = re.compile(r"^[0-9A-F]{16}$")
 # Cloud dashboard DeviceDetailPage chunk (Last-Modified Tue 27 Oct 2026).
 CLOUD_PH_PROBES = frozenset({"analog", "rs485_multi"})
 CLOUD_ANALOG_BUFFERS = frozenset({4.0, 7.0})
@@ -118,7 +124,9 @@ class TestCloudCommissioningContract:
     def test_register_body_fields_match_live_cloud_required_list(self, tmp_path):
         _write_seed(tmp_path)
         body = build_register_body(device_id=VECTOR_DEVICE_ID, fw="2.4.0", ts=1)
-        assert set(body) == CLOUD_REGISTER_REQUIRED
+        assert set(body) >= CLOUD_REGISTER_REQUIRED
+        assert set(body) == FIRMWARE_REGISTER_ALWAYS
+        assert _DEV_EUI_HEX.match(body["dev_eui"])
         assert REGISTER_PATH == "/v2/devices/register"
 
     def test_firmware_self_registers_and_does_not_claim(self):
@@ -131,6 +139,8 @@ class TestCloudCommissioningContract:
         payload = identity_qr_payload()
         assert payload["v"] == 2
         assert "device_id" in payload
+        assert "dev_eui" in payload
+        assert _DEV_EUI_HEX.match(payload["dev_eui"])
         assert "pk" in payload
         assert "claim_token" not in payload
         assert "claimToken" not in payload
@@ -176,6 +186,252 @@ class TestCloudCommissioningContract:
         assert by["heartbeat"]["method"] == "POST"
         assert by["pending"]["method"] == "GET"
         assert all(c["api_key"] == "bench-device-key" for c in captured)
+
+
+class TestFreshCardCheckInIdentity:
+    """A freshly flashed card has no bluesignal-identity.json. Cloud Add
+    still needs device_id and dev_eui (live miss 2026-12-22 on
+    BS-WQM1-00004b2d47fe). Both are derived from the host serial; the
+    installer never types them.
+    """
+
+    PI_SERIAL = "100000004b2d47fe"
+
+    def _fresh_card(self, tmp_path, monkeypatch):
+        from utils import identity
+
+        monkeypatch.setenv(identity.IDENTITY_FILE_ENV, str(tmp_path / "missing.json"))
+        monkeypatch.setattr(identity, "get_pi_serial", lambda: self.PI_SERIAL)
+
+    def test_derived_ids_need_no_installer_and_no_factory_file(self, tmp_path, monkeypatch):
+        from utils.identity import (
+            get_derived_dev_eui,
+            get_derived_id,
+            get_dev_eui_hex,
+            get_device_id,
+        )
+
+        self._fresh_card(tmp_path, monkeypatch)
+        assert get_device_id() == get_derived_id(self.PI_SERIAL)
+        assert get_device_id() == "BS-WQM1-00004b2d47fe"
+        assert get_dev_eui_hex() == get_derived_dev_eui(self.PI_SERIAL).hex().upper()
+        assert get_dev_eui_hex() == "0018B2004B2D47FE"
+        assert not (tmp_path / "missing.json").exists()
+
+    def test_register_body_includes_derived_device_id_and_dev_eui(self, tmp_path, monkeypatch):
+        from cloud.register import register_message
+
+        _write_seed(tmp_path)
+        self._fresh_card(tmp_path, monkeypatch)
+        body = build_register_body(fw="2.4.0", ts=1)
+        assert body["device_id"] == "BS-WQM1-00004b2d47fe"
+        assert body["dev_eui"] == "0018B2004B2D47FE"
+        assert _DEV_EUI_HEX.match(body["dev_eui"])
+        assert set(body) == FIRMWARE_REGISTER_ALWAYS
+        assert set(body) >= CLOUD_REGISTER_REQUIRED
+        # Cloud's signature check is register|{device_id}|{ts}. Extra identity
+        # fields ride along unsigned so a Cloud allowlist can drop them
+        # without breaking the sig.
+        assert register_message(body["device_id"], body["ts"]) == (
+            "register|BS-WQM1-00004b2d47fe|1"
+        )
+        assert "dev_eui" not in register_message(body["device_id"], body["ts"])
+
+    def test_first_boot_register_post_sends_derived_ids(self, tmp_path, monkeypatch):
+        """The live miss was Cloud Add after a 202 pending_identity check-in.
+        The POST itself must already carry both identifiers.
+        """
+        captured: dict = {}
+
+        class _Resp:
+            def __init__(self):
+                self.status = 202
+
+            def read(self):
+                return json.dumps({"code": "pending_identity"}).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["body"] = json.loads(req.data.decode())
+            return _Resp()
+
+        _write_seed(tmp_path)
+        self._fresh_card(tmp_path, monkeypatch)
+        monkeypatch.setattr("urllib.request.urlopen", urlopen)
+        state = attempt_register(api_base="https://example.test/app")
+        assert state["status"] == "pending"
+        assert captured["url"].endswith("/v2/devices/register")
+        body = captured["body"]
+        assert body["device_id"] == "BS-WQM1-00004b2d47fe"
+        assert body["dev_eui"] == "0018B2004B2D47FE"
+        assert set(body) == FIRMWARE_REGISTER_ALWAYS
+
+    def test_heartbeat_includes_derived_device_id_and_dev_eui(
+        self, tmp_path, monkeypatch, mock_hardware
+    ):
+        from utils.health import HealthReporter
+
+        self._fresh_card(tmp_path, monkeypatch)
+        hb = HealthReporter("2.4.0").build_heartbeat()
+        assert hb["device_id"] == "BS-WQM1-00004b2d47fe"
+        assert hb["dev_eui"] == "0018B2004B2D47FE"
+        assert _DEV_EUI_HEX.match(hb["dev_eui"])
+        assert hb["identitySource"] == "derived"
+
+    def test_heartbeat_response_applies_lora_and_triggers_join(
+        self, tmp_path, monkeypatch, mock_hardware
+    ):
+        from app.state import StateStore
+        from app.workers import HeartbeatWorker
+        from cloud.client import CloudClient
+        from cloud.lorawan_provision import restore_cloud_dev_eui
+        from radio.lorawan import LoRaWANMAC
+        from utils.health import HealthReporter
+        from utils.identity import get_dev_eui_hex
+
+        self._fresh_card(tmp_path, monkeypatch)
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("lora_enabled: true\n")
+        mac = LoRaWANMAC(MagicMock(), bytes.fromhex("0018B2004B2D47FE"), bytes(8), bytes(16))
+        joins = []
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return (
+                    b'{"app_key":"aabbccddeeff00112233445566778899",'
+                    b'"join_eui":"70B3D57ED0000001",'
+                    b'"dev_eui":"FEFFFF00000000AA","lora_sub_band":2}'
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Resp())
+        client = CloudClient(
+            "BS-WQM1-00004b2d47fe",
+            ingest_url="https://example.test/ingest",
+            command_url="https://example.test/cmd",
+            api_key="k",
+            fw_version="2.4.0",
+            api_base="https://example.test/app",
+        )
+
+        def on_resp(payload):
+            from cloud.lorawan_provision import apply_to_mac, persist_from_cloud_payload
+
+            creds = persist_from_cloud_payload(
+                payload,
+                config_path=str(cfg),
+                current_dev_eui=get_dev_eui_hex(),
+                joined=False,
+            )
+            if creds:
+                apply_to_mac(mac, creds, current_dev_eui="0018B2004B2D47FE", joined=False)
+                joins.append(True)
+
+        worker = HeartbeatWorker(
+            lambda: SimpleNamespace(heartbeat_s=600, db_path=str(tmp_path / "x.db")),
+            client,
+            FakeDB(),
+            HealthReporter("2.4.0"),
+            StateStore(),
+            config_version_provider=lambda: None,
+            on_heartbeat_response=on_resp,
+        )
+        assert worker.send_now() is True
+        assert joins == [True]
+        restore_cloud_dev_eui()
+        assert get_dev_eui_hex() == "FEFFFF00000000AA"
+        assert mac.has_otaa_key()
+        assert mac.session.joined is False
+
+    def test_pending_poll_applies_lora_without_stored_command(
+        self, tmp_path, monkeypatch, mock_hardware
+    ):
+        from app.state import StateStore
+        from app.workers import CommandWorker
+        from cloud.client import CloudClient
+        from cloud.lorawan_provision import (
+            apply_to_mac,
+            persist_from_cloud_payload,
+            restore_cloud_dev_eui,
+        )
+        from radio.lorawan import LoRaWANMAC
+        from utils.identity import get_dev_eui_hex
+
+        self._fresh_card(tmp_path, monkeypatch)
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("lora_enabled: true\n")
+        mac = LoRaWANMAC(MagicMock(), bytes.fromhex("0018B2004B2D47FE"), bytes(8), bytes(16))
+        joins = []
+        body = {
+            "success": True,
+            "commands": [],
+            "lorawan": {
+                "dev_eui": "0018B2004B2D47FE",
+                "join_eui": "70B3D57ED0000001",
+                "app_eui": "70B3D57ED0000001",
+                "app_key": "aabbccddeeff00112233445566778899",
+            },
+        }
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return json.dumps(body).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Resp())
+        client = CloudClient(
+            "BS-WQM1-00004b2d47fe",
+            ingest_url="https://example.test/ingest",
+            command_url="https://example.test/cmd",
+            api_key="k",
+            fw_version="2.4.0",
+            api_base="https://example.test/app",
+        )
+
+        def on_resp(payload):
+            creds = persist_from_cloud_payload(
+                payload,
+                config_path=str(cfg),
+                current_dev_eui=get_dev_eui_hex(),
+                joined=False,
+            )
+            if creds:
+                apply_to_mac(mac, creds, current_dev_eui="0018B2004B2D47FE", joined=False)
+                joins.append(True)
+
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            client,
+            StateStore(),
+            apply_command=lambda *_a: None,
+            on_pending_response=on_resp,
+        )
+        worker.step()
+        assert joins == [True]
+        restore_cloud_dev_eui()
+        assert get_dev_eui_hex() == "0018B2004B2D47FE"
+        assert mac.has_otaa_key()
+        assert mac.session.joined is False
 
 
 class TestPowerPulledMidJoin:

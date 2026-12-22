@@ -95,8 +95,9 @@ def test_the_panel_says_what_happens_next(lang):
         assert c[key] in page or c[key].replace("'", "&#x27;") in page, key
     assert 'id="handover" hidden' in page
     assert 'id="unit-card"' in page
-    assert 'id="copy-id"' in page
+    assert 'id="copy-id"' not in page
     assert 'id="copy-cloud"' in page
+    assert page.count("data-copy=") == 1
     assert 'id="cloud-link"' in page
     assert "/cloud/commissioning/new?register=" in page
     assert "<ol>" not in page

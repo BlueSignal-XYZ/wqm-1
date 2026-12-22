@@ -45,7 +45,12 @@ except ImportError:
     ECC = None  # type: ignore[assignment]
     eddsa = None  # type: ignore[assignment]
 
-from utils.identity import get_device_id, is_label_serial, read_provisioned_identity
+from utils.identity import (
+    get_dev_eui_hex,
+    get_device_id,
+    is_label_serial,
+    read_provisioned_identity,
+)
 
 logger = logging.getLogger("wqm1.device_keys")
 
@@ -309,7 +314,11 @@ def sign_bytes(message: bytes) -> bytes:
 def identity_qr_payload() -> dict[str, Any]:
     """v2 identity JSON for the QR and the setup page (contract §1)."""
     device_id = get_device_id()
-    payload: dict[str, Any] = {"v": 2, "device_id": device_id}
+    payload: dict[str, Any] = {
+        "v": 2,
+        "device_id": device_id,
+        "dev_eui": get_dev_eui_hex(),
+    }
     provisioned = read_provisioned_identity()
     label = None
     if is_label_serial(device_id):

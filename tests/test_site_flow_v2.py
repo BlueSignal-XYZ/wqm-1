@@ -739,6 +739,7 @@ def test_site_flow_doc_matches_the_live_screens():
     assert "/cloud/commissioning/new?register=" in page
     assert "cloud.bluesignal.xyz/claim/<Unit ID>" not in page
     assert "no qr" in page.lower()
+    assert "Copy Cloud" in page
     assert "Copy ID" in page
     assert "Add Device" in page
     assert "192.168.4.1" in page
@@ -757,7 +758,7 @@ def test_readme_self_setup_matches_the_live_screens():
     assert "BlueSignal Setup" in page
     assert "Use custom" in page
     assert "**No**" in page
-    assert "Copy ID" in page
+    assert "Copy Cloud link" in page
     assert "Copy this ID before" not in page
     assert "/cloud/commissioning/new?register=" in page
     assert "http://192.168.4.1/setup/" in page

@@ -700,6 +700,7 @@ class CommandWorker(Worker):
         on_config_version: Callable[[int | None], None] | None = None,
         on_ota_pending: Callable[[], None] | None = None,
         apply_device_command: Callable[[dict[str, Any]], Any] | None = None,
+        on_pending_response: Callable[[dict[str, Any]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(clock)
@@ -710,6 +711,7 @@ class CommandWorker(Worker):
         self._on_config_version = on_config_version
         self._on_ota_pending = on_ota_pending
         self._apply_device_command = apply_device_command
+        self._on_pending_response = on_pending_response
         self._unposted_device_results: OrderedDict[
             str, tuple[str, Any, str, Callable[[], None] | None]
         ] = OrderedDict()
@@ -749,13 +751,17 @@ class CommandWorker(Worker):
             )
 
     def _apply_pending_device_commands(self) -> None:
-        """GET pending Cloud commands and POST each result. Optional on fakes."""
+        """GET pending Cloud commands and POST each result. Optional on fakes.
+
+        OTAA credentials ride as a sibling ``lorawan`` object (marketplace
+        PR #1909), including when the command list is empty, so the fetch
+        runs even without a command dispatcher.
+        """
         apply = self._apply_device_command
-        if apply is None:
-            return
-        self._resume_wifi_setup()
         post = getattr(self._cloud, "post_command_result", None)
-        self._retry_unposted_device_results(post)
+        if apply is not None:
+            self._resume_wifi_setup()
+            self._retry_unposted_device_results(post)
         fetch = getattr(self._cloud, "fetch_pending_commands", None)
         if not callable(fetch):
             return
@@ -764,7 +770,14 @@ class CommandWorker(Worker):
         except Exception as exc:  # noqa: BLE001 — pending must not stall the legacy poll
             logger.error("Fetch pending commands failed: %s", exc)
             return
-        if not isinstance(commands, list):
+        if self._on_pending_response:
+            resp = getattr(self._cloud, "last_pending_response", None)
+            if isinstance(resp, dict) and resp:
+                try:
+                    self._on_pending_response(resp)
+                except Exception as exc:  # noqa: BLE001 — OTAA handoff must not stall commands
+                    logger.error("Apply LoRaWAN credentials from pending poll failed: %s", exc)
+        if apply is None or not isinstance(commands, list):
             return
         for cmd in commands:
             if not isinstance(cmd, dict):
@@ -869,6 +882,7 @@ class HeartbeatWorker(Worker):
         state: StateStore,
         config_version_provider: Callable[[], int | None],
         sensor_health_provider: Callable[[], dict[str, Any] | None] | None = None,
+        on_heartbeat_response: Callable[[dict[str, Any]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(clock)
@@ -879,6 +893,7 @@ class HeartbeatWorker(Worker):
         self._state = state
         self._config_version = config_version_provider
         self._sensor_health = sensor_health_provider
+        self._on_heartbeat_response = on_heartbeat_response
 
     def interval_s(self) -> float:
         return float(self._settings().heartbeat_s)
@@ -900,7 +915,12 @@ class HeartbeatWorker(Worker):
             config_version=self._config_version(),
             db_path=self._settings().db_path,
         )
-        return bool(self._cloud.send_heartbeat(payload))
+        ok = bool(self._cloud.send_heartbeat(payload))
+        if ok and self._on_heartbeat_response:
+            resp = getattr(self._cloud, "last_heartbeat_response", None)
+            if isinstance(resp, dict) and resp:
+                self._on_heartbeat_response(resp)
+        return ok
 
     def step(self) -> None:
         self.send_now()

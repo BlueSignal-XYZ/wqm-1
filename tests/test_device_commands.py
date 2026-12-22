@@ -455,6 +455,7 @@ class TestCloudClientPendingAndResult:
         monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
         cmds = c.fetch_pending_commands()
         assert cmds[0]["id"] == "c1"
+        assert c.last_pending_response["commands"][0]["id"] == "c1"
         assert captured[0]["method"] == "GET"
         assert captured[0]["url"].endswith("/v2/devices/BS-WQM1-00aabbccddee/commands/pending")
         assert captured[0]["headers"]["x-api-key"] == "device-key"
@@ -502,6 +503,36 @@ class TestCloudClientPendingAndResult:
 
         monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _NonePending())
         assert c.fetch_pending_commands() == []
+        assert c.last_pending_response == {"commands": []}
+
+    def test_fetch_pending_keeps_lorawan_sibling(self, monkeypatch):
+        c = self._client()
+        body = {
+            "success": True,
+            "commands": [],
+            "lorawan": {
+                "dev_eui": "0018B2004B2D47FE",
+                "join_eui": "70B3D57ED0000001",
+                "app_eui": "70B3D57ED0000001",
+                "app_key": "aa" * 16,
+            },
+        }
+
+        class _Pending:
+            status = 200
+
+            def read(self):
+                return json.dumps(body).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Pending())
+        assert c.fetch_pending_commands() == []
+        assert c.last_pending_response == body
 
     def test_post_result_shape_and_message_cap(self, monkeypatch):
         c = self._client()

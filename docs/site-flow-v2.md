@@ -23,14 +23,18 @@ OS customisation ([flash-a-card.md](flash-a-card.md)). Then:
    clipboard would be overwritten.
 3. After **Connect**, the same sheet switches to the handoff screen and
    stays rendered while the hotspot drops: spinner + **Connecting to
-   &lt;SSID&gt;**, then the Unit ID with **Copy ID** and **Copy Cloud
-   link**. Copy the Cloud URL *now* (the clipboard is free). iOS Captive
+   &lt;SSID&gt;**, then the Unit ID with **Copy Cloud
+   link**. Copy the Cloud URL *now* (the clipboard is free; a phone can
+   hold only one copied thing). iOS Captive
    Network Assistant cannot open `cloud.bluesignal.xyz` while the phone
    is still on BlueSignal Setup (DNS hijack), and there is no reliable
    auto-redirect after the sheet closes. Once the phone is back on the
    home Wi-Fi, paste the copied URL
    (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
-   in the browser and tap **Add Device**. If the URL was missed, open
+   in the browser and tap **Add Device**. After Add, Cloud mints the
+   LoRaWAN AppKey and JoinEUI; the unit's next register, heartbeat, or
+   command poll writes them and starts OTAA join — no visit to `/lora`.
+   If the URL was missed, open
    `http://<pi-ip>:8080/status` or `http://wqm1-xxxx.local:8080/status`
    on the home Wi-Fi — that page is read-only identity, not local
    sign-in, and its **Add in BlueSignal Cloud** button uses the same
@@ -93,7 +97,7 @@ and raise the setup hotspot instead. The setup join is stricter.
 | Piece | File |
 |---|---|
 | Captive DNS (`address=/#/192.168.4.1`, DHCP option 114) and DHCP `192.168.4.10-254` | `utils/captive_portal.dnsmasq_ap_config`, written at AP start to `/run/wqm1/dnsmasq-ap.conf` and served by `wqm1-setup-dnsmasq.service` bound to `wlan0`. Stopped before a station join. |
-| Port 80 Wi-Fi page, hotspot only | `utils/captive_portal` serves the page and `/api/*` itself; every sentence is in `utils/setup_copy` (English, Spanish). Pre-Connect is Wi-Fi only; post-Connect is the handoff panel (Connecting, Copy ID, Add Device URL). `systemd/bluesignal-captive-portal.service` (install user + `CAP_NET_BIND_SERVICE`). Nothing is proxied to 8080 (install plan §4). Closes when the station joins. |
+| Port 80 Wi-Fi page, hotspot only | `utils/captive_portal` serves the page and `/api/*` itself; every sentence is in `utils/setup_copy` (English, Spanish). Pre-Connect is Wi-Fi only; post-Connect is the handoff panel (Connecting, Copy Cloud link, Add Device URL). `systemd/bluesignal-captive-portal.service` (install user + `CAP_NET_BIND_SERVICE`). Nothing is proxied to 8080 (install plan §4). Closes when the station joins. |
 | The page's join and rescan, as root | `utils/join_service`, `systemd/bluesignal-wifi-join.service`: a local socket at `/run/bluesignal/wifi-join.sock` (0600, install user). The join is `utils/join` (one at a time, result in `join-state.json`). The same helper raises and tears down BlueSignal Setup for a Cloud `wifi_setup` command (`open_setup`, `restore_wifi`). |
 | Scan list for the page | `utils/netctl.write_scan_cache`, taken before the setup network comes up, at `/run/bluesignal/scan.json`; a rescan is `iw dev wlan0 scan ap-force` and keeps the old list if that fails |
 | Service Window, still on 8080 | `service_window` — closed to the setup network since install plan §3 |

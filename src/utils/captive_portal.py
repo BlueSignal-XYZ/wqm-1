@@ -13,7 +13,7 @@ page itself:
   ``Accept-Language``. Every sentence is in ``utils.setup_copy``. Before
   Connect the page is Wi-Fi only (no copy-ID prompt, no Cloud button, no
   QR). After Connect the handoff panel shows Connecting to the network,
-  then the Unit ID with Copy ID, then a calm next step for BlueSignal Cloud.
+  then the Unit ID with Copy Cloud link, then a calm next step for BlueSignal Cloud.
 * ``GET /api/networks``: the cached scan (``netctl.read_scan_cache``).
 * ``POST /api/rescan``: refresh that cache without dropping the setup
   network.
@@ -435,7 +435,7 @@ text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
 .unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95rem;
 letter-spacing:-.02em;background:var(--card);border:1px solid var(--rule);border-radius:.5rem;
 padding:.55rem .7rem;user-select:all;white-space:nowrap;overflow-x:auto;display:block}}
-#copy-id,#copy-cloud{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
+#copy-cloud{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
 min-height:2.5rem;width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;
 text-align:center}}
 #cloud-link{{color:var(--body);font-weight:500;text-decoration:underline;
@@ -667,7 +667,6 @@ function bindCopy(btn, failKey){
     }else{copyDone(copyLegacy(text));}
   });
 }
-bindCopy(document.getElementById("copy-id"), "copy_failed");
 bindCopy(document.getElementById("copy-cloud"), "copy_cloud_failed");
 })();
 """
@@ -688,13 +687,14 @@ def _script_json(value: Any) -> str:
 def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     """The Wi-Fi page in ``lang``. One document, nothing external (I7).
 
-    Before Connect the page is only the Wi-Fi form — copying the Unit ID
-    then would wipe a password already on the clipboard (bench, 2026-12-21).
-    After Connect the handoff panel shows the ID with Copy ID, Copy Cloud
-    link, and the full Add Device URL (Unit ID already in ``?register=``).
-    iOS Captive Network Assistant hijacks DNS while this AP is up, so the
-    https Cloud href cannot leave the sheet; Copy Cloud link is the path
-    that still works after the sheet closes. The page never fetches Cloud.
+    Before Connect the page is only the Wi-Fi form — copying then would
+    wipe a password already on the clipboard (bench, 2026-12-21). After
+    Connect the handoff panel shows the Unit ID with one Copy Cloud link
+    (the URL already carries ``?register=<Unit ID>``). iOS Captive Network
+    Assistant hijacks DNS while this AP is up, so the https Cloud href
+    cannot leave the sheet; Copy Cloud link is the path that still works
+    after the sheet closes. The page never fetches Cloud. One clipboard
+    button: a phone cannot copy two things at once.
     """
     from utils import setup_copy
     from utils.identity import cloud_claim_url, get_device_id
@@ -745,7 +745,6 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <div class="id-label">{e["unit_id"]}</div>
 <div class="id-row">
 <code id="unit-id" class="id-value">{unit}</code>
-<button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
 <button type="button" id="copy-cloud" data-copy="{claim}">{e["copy_cloud"]}</button>
 </div>
 </div>

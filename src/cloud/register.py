@@ -30,6 +30,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from cloud.lorawan_provision import persist_from_cloud_payload
 from service_window.config_editor import update_config
 from utils.clock import ClockDiscipline
 from utils.config import FIRMWARE_VERSION
@@ -45,7 +46,7 @@ from utils.device_keys import (
     store_http_key,
     store_register_state,
 )
-from utils.identity import get_device_id
+from utils.identity import get_dev_eui_hex, get_device_id
 
 logger = logging.getLogger("wqm1.register")
 
@@ -97,13 +98,17 @@ def build_register_body(
     fw: str | None = None,
     ts: int | None = None,
 ) -> dict[str, Any]:
-    """Signed POST body. ``pk`` is not in the signed message (contract §2)."""
+    """Signed POST body. ``pk`` and ``dev_eui`` are not in the signed message
+    (contract §2). ``dev_eui`` is always derived on a fresh card so Cloud
+    Add can resolve the unit with no installer typing.
+    """
     serial = device_id or get_device_id()
     timestamp = int(_now_ms() if ts is None else ts)
     message = register_message(serial, timestamp).encode("utf-8")
     sig = b64url_encode(sign_bytes(message))
     return {
         "device_id": serial,
+        "dev_eui": get_dev_eui_hex(),
         "pk": public_key_b64url(),
         "fw": fw or FIRMWARE_VERSION,
         "ts": timestamp,
@@ -392,6 +397,11 @@ def attempt_register(
                 delay=_backoff_for(attempts),
             )
         _persist_http_key(api_key, config_path)
+        persist_from_cloud_payload(
+            payload,
+            config_path=config_path,
+            current_dev_eui=get_dev_eui_hex(),
+        )
         logger.info("Device registered with BlueSignal Cloud")
         return _write_state(
             status="registered",

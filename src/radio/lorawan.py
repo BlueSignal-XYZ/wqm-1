@@ -338,6 +338,40 @@ class LoRaWANMAC:
         self._unanswered_link_checks = 0
         logger.warning("LoRaWAN session forgotten — will rejoin")
 
+    def has_otaa_key(self) -> bool:
+        """False while AppKey is the all-zero sentinel — JoinRequest would never be accepted."""
+        return self._app_key != b"\x00" * 16
+
+    def apply_otaa_credentials(
+        self,
+        *,
+        app_key: bytes | None = None,
+        app_eui: bytes | None = None,
+        dev_eui: bytes | None = None,
+        sub_band: int | None = None,
+    ) -> bool:
+        """Hot-apply Cloud-issued OTAA credentials and drop the session if they changed.
+
+        Returns True when a join should run. Callers that keep a joined
+        session with identical keys get False and no radio disruption.
+        """
+        changed = False
+        if app_key is not None and len(app_key) == 16 and app_key != self._app_key:
+            self._app_key = app_key
+            changed = True
+        if app_eui is not None and len(app_eui) == 8 and app_eui != self._app_eui:
+            self._app_eui = app_eui
+            changed = True
+        if dev_eui is not None and len(dev_eui) == 8 and dev_eui != self._dev_eui:
+            self._dev_eui = dev_eui
+            changed = True
+        if sub_band is not None and 1 <= int(sub_band) <= 8 and int(sub_band) != self._sub_band:
+            self._sub_band = int(sub_band)
+            changed = True
+        if changed:
+            self.forget_session()
+        return changed
+
     def _persist(self) -> None:
         if self._persist_hook is None:
             return
