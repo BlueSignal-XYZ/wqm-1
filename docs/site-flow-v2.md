@@ -23,11 +23,14 @@ OS customisation ([flash-a-card.md](flash-a-card.md)). Then:
    clipboard would be overwritten.
 3. After **Connect**, the same sheet switches to the handoff screen and
    stays rendered while the hotspot drops: spinner + **Connecting to
-   &lt;SSID&gt;**, then the Unit ID with **Copy ID**, then a calm next
-   step. Copy the ID *now* (the clipboard is free). Once the phone is
-   back on the home Wi-Fi, open BlueSignal Cloud
+   &lt;SSID&gt;**, then the Unit ID with **Copy ID** and **Copy Cloud
+   link**. Copy the Cloud URL *now* (the clipboard is free). iOS Captive
+   Network Assistant cannot open `cloud.bluesignal.xyz` while the phone
+   is still on BlueSignal Setup (DNS hijack), and there is no reliable
+   auto-redirect after the sheet closes. Once the phone is back on the
+   home Wi-Fi, paste the copied URL
    (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
-   and tap **Add Device**. If the Unit ID was missed, open
+   in the browser and tap **Add Device**. If the URL was missed, open
    `http://<pi-ip>:8080/status` or `http://wqm1-xxxx.local:8080/status`
    on the home Wi-Fi — that page is read-only identity, not local
    sign-in, and its **Add in BlueSignal Cloud** button uses the same

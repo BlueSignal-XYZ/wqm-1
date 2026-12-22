@@ -114,11 +114,12 @@ does not, stay on **BlueSignal Setup** and open
    Cloud button.
 2. **Post-Connect.** The same sheet stays on screen while the hotspot
    drops: spinner + **Connecting to &lt;SSID&gt;**, then the Unit ID with
-   **Copy ID**, then a calm next step. Copy the ID *now*.
-3. **Cloud.** Once the phone is back on the site Wi-Fi, open
-   [cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add
-   Device**, or
-   `https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`.
+   **Copy ID** and **Copy Cloud link**. Copy the Cloud URL *now*. The
+   sheet cannot open Cloud while the phone is on BlueSignal Setup.
+3. **Cloud.** Once the phone is back on the site Wi-Fi, paste the
+   copied URL in the browser
+   (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`)
+   and tap **Add Device**.
 4. **On the LAN later.** `http://wqm1-xxxx.local:8080/status` (last four
    of the Unit ID) or `http://<lan-ip>:8080/status`. Read-only identity;
    **Add in BlueSignal Cloud** uses the same Add Device URL.

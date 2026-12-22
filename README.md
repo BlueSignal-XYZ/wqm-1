@@ -15,8 +15,8 @@ Flash a card from this repo, join **BlueSignal Setup**, put the unit on your Wi-
 3. **Power on.** Card in the Pi. A Zero 2 W sits on the HAT; a Pi 4 uses a straight 40-pin cable, pin 1 to pin 1. Power from the HAT 24 V screw terminal, or from the Pi's own port on the bench — never both. First boot can take up to 10 minutes.
 4. **Join BlueSignal Setup.** Open network, no password, **same name on every unit**. The Wi-Fi page should open by itself. If it does not, stay on that network and open `http://192.168.4.1/setup/`.
 5. **Connect.** Pick your home Wi-Fi, paste or type the password, tap **Connect**. That screen is Wi-Fi only — do not copy the Unit ID yet (it would wipe a password already on the clipboard).
-6. **Copy the ID.** After Connect, the same sheet shows **Connecting to &lt;your network&gt;**, then the Unit ID. Tap **Copy ID**.
-7. **Add in Cloud.** Once the phone is back on your Wi-Fi, open [cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add Device**, or `https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`.
+6. **Copy the Cloud link.** After Connect, the same sheet shows **Connecting to &lt;your network&gt;**, then the Unit ID. Tap **Copy Cloud link** (or **Copy ID** if you only need the serial). The setup sheet cannot open Cloud while you are on BlueSignal Setup.
+7. **Add in Cloud.** Once the phone is back on your Wi-Fi, paste the copied URL in the browser (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`) and tap **Add Device**.
 8. **Find it later.** On the home LAN, `http://wqm1-xxxx.local:8080/status` (last four of the Unit ID) or `http://<lan-ip>:8080/status`.
 
 If the setup network never appears, Connect fails, or you need the Unit ID again, use the table in [docs/flash-a-card.md](docs/flash-a-card.md).
@@ -279,9 +279,9 @@ it with before/after state, a config and database backup, and a diagnostics run
 On a card image this is the whole path (see **Self-setup quickstart**).
 Power the unit and join **BlueSignal Setup** (open, no password). The
 Wi-Fi page opens by itself, or open `http://192.168.4.1/setup/`. Pick
-the site Wi-Fi, tap **Connect**, then **Copy ID** on the handoff screen.
-Finish in BlueSignal Cloud: open
-[cloud.bluesignal.xyz](https://cloud.bluesignal.xyz) and tap **Add Device**.
+the site Wi-Fi, tap **Connect**, then **Copy Cloud link** (or **Copy ID**)
+on the handoff screen. Finish in BlueSignal Cloud: paste the copied URL
+once the phone is back on the site Wi-Fi, then tap **Add Device**.
 There is no PIN and no QR on those screens. Until setup is finished the
 unit serves only that page on the hotspot; afterwards owners use Cloud.
 On the home LAN, `http://wqm1-xxxx.local:8080/status` is read-only identity.
