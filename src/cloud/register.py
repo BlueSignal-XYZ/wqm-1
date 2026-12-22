@@ -364,10 +364,13 @@ def attempt_register(
     config_path: str = DEFAULT_CONFIG_PATH,
     timeout_s: float = REQUEST_TIMEOUT_S,
     force: bool = False,
+    joined: bool = False,
 ) -> dict[str, Any]:
     """One registration attempt. Persists pending / registered / conflict / error.
 
     ``force`` re-registers the same pk (HTTP key rotation after a key-file wipe).
+    ``joined`` is the radio's current OTAA session: a later register must not
+    replace a DevEUI the unit already joined with.
     """
     state = load_register_state()
     status_now = str(state.get("status") or "pending")
@@ -401,6 +404,7 @@ def attempt_register(
             payload,
             config_path=config_path,
             current_dev_eui=get_dev_eui_hex(),
+            joined=joined,
         )
         logger.info("Device registered with BlueSignal Cloud")
         return _write_state(

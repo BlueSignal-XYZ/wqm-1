@@ -29,6 +29,7 @@ import logging
 import os
 import random
 import struct
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -234,6 +235,7 @@ class LoRaWANMAC:
         self._dev_eui = dev_eui
         self._app_eui = app_eui
         self._app_key = app_key
+        self._lock = threading.RLock()
         self._session = LoRaWANSession()
         self._dev_nonce = 0
         # Monotonic DevNonce counter (persisted in mac_params). LoRaWAN 1.0.3
@@ -269,6 +271,10 @@ class LoRaWANMAC:
     @property
     def session(self) -> LoRaWANSession:
         return self._session
+
+    @property
+    def dev_eui(self) -> bytes:
+        return self._dev_eui
 
     @property
     def spreading_factor(self) -> int:
@@ -312,9 +318,10 @@ class LoRaWANMAC:
         self, session: LoRaWANSession, mac_params: dict[str, Any] | None = None
     ) -> None:
         """Restore a previously persisted session (after reboot)."""
-        self._session = session
-        if mac_params:
-            self._apply_mac_params(mac_params)
+        with self._lock:
+            self._session = session
+            if mac_params:
+                self._apply_mac_params(mac_params)
         logger.info(
             "Session restored: DevAddr=%s FCntUp=%d FCntDown=%d joined=%s rx1_delay=%.0fs",
             self._dev_addr_display(),
@@ -332,6 +339,10 @@ class LoRaWANMAC:
 
     def forget_session(self) -> None:
         """Drop the session so the radio worker performs a fresh OTAA join."""
+        with self._lock:
+            self._forget_session_locked()
+
+    def _forget_session_locked(self) -> None:
         self._session = LoRaWANSession()
         self._reset_mac_params()
         self._uplinks_since_downlink = 0
@@ -355,22 +366,23 @@ class LoRaWANMAC:
         Returns True when a join should run. Callers that keep a joined
         session with identical keys get False and no radio disruption.
         """
-        changed = False
-        if app_key is not None and len(app_key) == 16 and app_key != self._app_key:
-            self._app_key = app_key
-            changed = True
-        if app_eui is not None and len(app_eui) == 8 and app_eui != self._app_eui:
-            self._app_eui = app_eui
-            changed = True
-        if dev_eui is not None and len(dev_eui) == 8 and dev_eui != self._dev_eui:
-            self._dev_eui = dev_eui
-            changed = True
-        if sub_band is not None and 1 <= int(sub_band) <= 8 and int(sub_band) != self._sub_band:
-            self._sub_band = int(sub_band)
-            changed = True
-        if changed:
-            self.forget_session()
-        return changed
+        with self._lock:
+            changed = False
+            if app_key is not None and len(app_key) == 16 and app_key != self._app_key:
+                self._app_key = app_key
+                changed = True
+            if app_eui is not None and len(app_eui) == 8 and app_eui != self._app_eui:
+                self._app_eui = app_eui
+                changed = True
+            if dev_eui is not None and len(dev_eui) == 8 and dev_eui != self._dev_eui:
+                self._dev_eui = dev_eui
+                changed = True
+            if sub_band is not None and 1 <= int(sub_band) <= 8 and int(sub_band) != self._sub_band:
+                self._sub_band = int(sub_band)
+                changed = True
+            if changed:
+                self._forget_session_locked()
+            return changed
 
     def _persist(self) -> None:
         if self._persist_hook is None:
@@ -479,6 +491,10 @@ class LoRaWANMAC:
         Returns:
             True if join succeeded, False on timeout/failure.
         """
+        with self._lock:
+            return self._join_locked(timeout_s)
+
+    def _join_locked(self, timeout_s: float) -> bool:
         self._dev_nonce = self._next_dev_nonce()
         self._persist()  # the nonce must never be reused, even across a crash
 
@@ -640,6 +656,16 @@ class LoRaWANMAC:
             Downlink payload bytes (FPort prepended) if a verified downlink
             was received, None otherwise.
         """
+        with self._lock:
+            return self._send_uplink_locked(payload, fport, confirmed, tx_frequency)
+
+    def _send_uplink_locked(
+        self,
+        payload: bytes,
+        fport: int,
+        confirmed: bool,
+        tx_frequency: int,
+    ) -> bytes | None:
         if not self._session.joined:
             logger.error("Cannot send uplink: not joined")
             return None

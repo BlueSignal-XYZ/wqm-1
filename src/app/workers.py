@@ -72,6 +72,11 @@ class Worker:
     def step(self) -> None:
         raise NotImplementedError
 
+    def _idle(self, stop_event: threading.Event, wait: float) -> None:
+        """Sleep until the next step, stop, or a subclass wake-up."""
+        if wait > 0:
+            stop_event.wait(wait)
+
     def run_forever(
         self,
         stop_event: threading.Event,
@@ -102,7 +107,7 @@ class Worker:
             if self.consecutive_errors:
                 backoff = _BACKOFF_S[min(self.consecutive_errors - 1, len(_BACKOFF_S) - 1)]
                 wait = max(wait, float(backoff))
-            stop_event.wait(wait)
+            self._idle(stop_event, wait)
 
 
 # The reading columns that carry an actual measurement. Position/battery/relay
@@ -937,12 +942,14 @@ class DeviceRegisterWorker(Worker):
         settings_provider: Callable[[], Any],
         config_path: str,
         on_api_key: Callable[[str], None] | None = None,
+        joined_provider: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(clock)
         self._settings = settings_provider
         self._config_path = config_path
         self._on_api_key = on_api_key
+        self._joined_provider = joined_provider
         set_config_path(config_path)
 
     def interval_s(self) -> float:
@@ -975,6 +982,7 @@ class DeviceRegisterWorker(Worker):
             api_base=getattr(settings, "cloud_api_base", "") or None,
             config_path=self._config_path,
             fw=FIRMWARE_VERSION,
+            joined=bool(self._joined_provider()) if self._joined_provider else False,
         )
         if result.get("status") == "registered" and self._on_api_key:
             key = load_http_key()

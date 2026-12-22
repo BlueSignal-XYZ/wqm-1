@@ -245,9 +245,52 @@ class TestPersistAndApply:
             dev_eui="FEFFFF00000000AA",
         )
         apply_to_mac(mac, creds, current_dev_eui="0018B2004B2D47FE", joined=True)
-        assert mac._dev_eui == original
+        assert mac.dev_eui == original
         assert mac.has_otaa_key()
         assert mac.session.joined is False  # new AppKey still forces a rejoin
+
+    def test_apply_waits_out_an_in_flight_join(self, mock_hardware):
+        import threading
+
+        from radio.lorawan import LoRaWANMAC
+
+        started = threading.Event()
+        release = threading.Event()
+
+        class _SlowRadio:
+            def send(self, *_a, **_k):
+                started.set()
+                release.wait(2.0)
+                return False
+
+            def receive(self, *_a, **_k):
+                return None
+
+            def set_tx_config(self, *_a, **_k):
+                return None
+
+            def set_rx_config(self, *_a, **_k):
+                return None
+
+        mac = LoRaWANMAC(_SlowRadio(), bytes(8), bytes(8), bytes(16))
+        join_thread = threading.Thread(target=lambda: mac.join(timeout_s=1.0))
+        join_thread.start()
+        assert started.wait(1.0)
+        applied = []
+
+        def apply():
+            applied.append(mac.apply_otaa_credentials(app_key=bytes.fromhex("aa" * 16)))
+
+        apply_thread = threading.Thread(target=apply)
+        apply_thread.start()
+        apply_thread.join(0.2)
+        assert apply_thread.is_alive()
+        release.set()
+        join_thread.join(2.0)
+        apply_thread.join(2.0)
+        assert not apply_thread.is_alive()
+        assert applied == [True]
+        assert mac.has_otaa_key()
 
 
 class TestRegisterDeliversCredentials:
@@ -326,6 +369,48 @@ class TestRegisterDeliversCredentials:
         written = yaml.safe_load(cfg.read_text())
         assert written["app_key"] == "aabbccddeeff00112233445566778899"
         assert written["app_eui"] == "70B3D57ED0000001"
+
+    def test_register_does_not_replace_joined_dev_eui(self, tmp_path, monkeypatch):
+        from cloud.register import attempt_register
+        from utils.identity import IDENTITY_FILE_ENV, get_dev_eui_hex, set_runtime_dev_eui
+
+        monkeypatch.setenv(IDENTITY_FILE_ENV, str(tmp_path / "missing.json"))
+        monkeypatch.setattr("utils.identity.get_pi_serial", lambda: "100000004b2d47fe")
+        set_runtime_dev_eui(None)
+        _write_seed(tmp_path)
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("cloud_enabled: true\n")
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return (
+                    b'{"api_key":"issuedkey0123456789ab",'
+                    b'"app_key":"aabbccddeeff00112233445566778899",'
+                    b'"join_eui":"70B3D57ED0000001",'
+                    b'"dev_eui":"FEFFFF00000000AA"}'
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _Resp())
+        state = attempt_register(
+            api_base="https://example.test/app",
+            config_path=str(cfg),
+            joined=True,
+        )
+        assert state["status"] == "registered"
+        written = yaml.safe_load(cfg.read_text())
+        assert written["app_key"] == "aabbccddeeff00112233445566778899"
+        from cloud.lorawan_provision import restore_cloud_dev_eui
+
+        restore_cloud_dev_eui()
+        assert get_dev_eui_hex() == "0018B2004B2D47FE"
 
 
 class TestPendingPollDeliversCredentials:
@@ -452,6 +537,39 @@ class TestJoinWaitsForAppKey:
         assert worker._join_attempts == 0
         worker.step()
         assert lorawan.join.called
+
+    def test_notify_otaa_ready_unblocks_idle(self, mock_hardware):
+        import threading
+
+        from main import _JoiningRadioWorker
+        from utils.config import Settings
+
+        worker = _JoiningRadioWorker(
+            lambda: Settings(),
+            MagicMock(),
+            None,
+            MagicMock(),
+            None,
+            None,
+            MagicMock(),
+            MagicMock(),
+            lambda: None,
+            lambda r: b"",
+            1,
+        )
+        stop = threading.Event()
+        started = threading.Event()
+
+        def idle():
+            started.set()
+            worker._idle(stop, 30.0)
+
+        thread = threading.Thread(target=idle)
+        thread.start()
+        assert started.wait(1.0)
+        worker.notify_otaa_ready()
+        thread.join(2.0)
+        assert not thread.is_alive()
 
 
 class TestFreshCardStillReportsIds:

@@ -938,10 +938,16 @@ class WQM1App:
     def _apply_cloud_lorawan(self, creds: Any) -> None:
         if self._lorawan is None:
             return
+        mac_eui = getattr(self._lorawan, "dev_eui", None)
+        current = (
+            mac_eui.hex().upper()
+            if isinstance(mac_eui, bytes) and len(mac_eui) == 8
+            else get_dev_eui_hex()
+        )
         changed = apply_to_mac(
             self._lorawan,
             creds,
-            current_dev_eui=get_dev_eui_hex(),
+            current_dev_eui=current,
             joined=bool(self._lorawan.session.joined),
         )
         self._dev_eui = get_dev_eui()
@@ -1017,6 +1023,7 @@ class WQM1App:
                 self._settings_provider,
                 config_path=str(self._config._base_path),
                 on_api_key=self._on_registered_key,
+                joined_provider=lambda: bool(self._lorawan and self._lorawan.session.joined),
             )
         )
         if self._cloud is not None:
@@ -1553,6 +1560,7 @@ class _JoiningRadioWorker(RadioWorker):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._join_attempts = 0
+        self._wake = threading.Event()
 
     def interval_s(self) -> float:
         base = super().interval_s()
@@ -1569,8 +1577,23 @@ class _JoiningRadioWorker(RadioWorker):
         return float(min(base * (2**extra), JOIN_BACKOFF_MAX_S))
 
     def notify_otaa_ready(self) -> None:
-        """Cloud just delivered an AppKey — join on the next radio step, no hour wait."""
+        """Cloud just delivered an AppKey — join now, do not wait out backoff."""
         self._join_attempts = 0
+        self._wake.set()
+
+    def _idle(self, stop_event: threading.Event, wait: float) -> None:
+        if self._wake.is_set():
+            self._wake.clear()
+            return
+        if wait <= 0:
+            return
+        deadline = self._clock() + wait
+        while not stop_event.is_set() and not self._wake.is_set():
+            left = deadline - self._clock()
+            if left <= 0:
+                break
+            stop_event.wait(min(left, 0.2))
+        self._wake.clear()
 
     def step(self) -> None:
         if not self._lorawan.session.joined:
