@@ -1,6 +1,8 @@
 /* Joining-page poll. Loaded by setup/joining.html. Runnable under node. */
 (function (root) {
-  var RECONNECT = "Reconnect to this unit's Wi-Fi, or check BlueSignal Cloud.";
+  var RECONNECT =
+    "BlueSignal Setup is closing. Open the Cloud link in your browser. " +
+    "This sheet cannot follow you onto your Wi-Fi. Finish in BlueSignal Cloud.";
   var MAX_TRIES = 90;
 
   function headerType(r) {

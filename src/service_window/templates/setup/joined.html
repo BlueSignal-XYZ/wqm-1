@@ -13,9 +13,9 @@ at {{ ip }}{% endif %}. It registers itself with BlueSignal Cloud — no key pas
 {% if weak %}
 <div class="flash error" role="alert">{{ weak_message }}{% if rssi is not none %} ({{ rssi }} dBm){% endif %}</div>
 {% endif %}
-<p class="skip-note">Once back on your Wi-Fi, open
-<a id="cloud-link" class="cloud-quiet-link" href="{{ cloud_claim_url }}" rel="noopener">cloud.bluesignal.xyz</a>
-and tap Add Device.</p>
+<p class="skip-note">Once this sheet closes, paste the Cloud link in your browser.
+This sheet cannot open Cloud while you are on BlueSignal Setup.</p>
+<p class="skip-note"><a id="cloud-link" class="cloud-quiet-link" href="{{ cloud_claim_url }}" rel="noopener">{{ cloud_claim_url }}</a></p>
 {% if forgotten %}
 <p class="skip-note">The unit forgot {{ forgotten|join(', ') }} and will only look for
 {{ ssid }} from now on.</p>

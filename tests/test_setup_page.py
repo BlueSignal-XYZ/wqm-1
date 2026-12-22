@@ -300,7 +300,11 @@ class TestNoReload:
         assert 'data-copy="' + device_id + '"' in body
         assert cloud_claim_url(device_id) in body
         assert 'id="cloud-link"' in body
+        assert 'id="copy-cloud"' in body
+        assert 'data-copy="' + cloud_claim_url(device_id) + '"' in body
         assert "/cloud/commissioning/new?register=" in body
+        assert f'href="{cloud_claim_url(device_id)}"' in body
+        assert body.count(cloud_claim_url(device_id)) >= 2
         assert b"192.168.4.1" not in body.encode()
         # The Cloud link is a user tap after the phone has internet, not a
         # fetch the page makes while it is on the setup network.
@@ -319,9 +323,12 @@ class TestNoReload:
         intro = body.split('id="intro"', 1)[1].split('id="handover"', 1)[0]
         assert 'id="unit-card"' in handover
         assert 'id="copy-id"' in handover
+        assert 'id="copy-cloud"' in handover
         assert 'id="unit-card"' not in form
         assert 'id="copy-id"' not in form
+        assert 'id="copy-cloud"' not in form
         assert 'id="copy-id"' not in intro
+        assert 'id="copy-cloud"' not in intro
         assert "Copy this ID before" not in body
         assert "Copie este ID antes" not in body
         assert "qr-wrap" not in body.lower()

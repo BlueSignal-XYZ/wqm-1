@@ -435,9 +435,10 @@ text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
 .unit-card .id-value{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95rem;
 letter-spacing:-.02em;background:var(--card);border:1px solid var(--rule);border-radius:.5rem;
 padding:.55rem .7rem;user-select:all;white-space:nowrap;overflow-x:auto;display:block}}
-#copy-id{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
+#copy-id,#copy-cloud{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
 min-height:2.5rem;align-self:flex-start}}
-#cloud-link{{color:var(--body);font-weight:500;text-decoration:underline}}
+#cloud-link{{color:var(--body);font-weight:500;text-decoration:underline;
+overflow-wrap:anywhere;word-break:break-all}}
 [hidden]{{display:none!important}}
 """
 
@@ -634,30 +635,30 @@ document.getElementById("form").addEventListener("submit",function(ev){
 });
 load().then(poll);
 setInterval(poll,%(poll_ms)d);
-var copyBtn=document.getElementById("copy-id");
-if(copyBtn){
-  var copyWas=copyBtn.textContent;
+function copyLegacy(text){
+  var ta=document.createElement("textarea");
+  ta.value=text;
+  ta.setAttribute("readonly","");
+  ta.style.position="fixed";
+  ta.style.opacity="0";
+  var host=document.body||document.documentElement;
+  if(!host){return false;}
+  host.appendChild(ta);
+  ta.select();
+  var ok=false;
+  try{ok=document.execCommand("copy");}catch(err){ok=false;}
+  if(ta.parentNode){ta.parentNode.removeChild(ta);}
+  return ok;
+}
+function bindCopy(btn){
+  if(!btn){return;}
+  var copyWas=btn.textContent;
   function copyDone(ok){
-    copyBtn.textContent=ok?C.copied:C.copy_failed;
-    setTimeout(function(){copyBtn.textContent=copyWas;},2000);
+    btn.textContent=ok?C.copied:C.copy_failed;
+    setTimeout(function(){btn.textContent=copyWas;},2000);
   }
-  function copyLegacy(text){
-    var ta=document.createElement("textarea");
-    ta.value=text;
-    ta.setAttribute("readonly","");
-    ta.style.position="fixed";
-    ta.style.opacity="0";
-    var host=document.body||document.documentElement;
-    if(!host){return false;}
-    host.appendChild(ta);
-    ta.select();
-    var ok=false;
-    try{ok=document.execCommand("copy");}catch(err){ok=false;}
-    if(ta.parentNode){ta.parentNode.removeChild(ta);}
-    return ok;
-  }
-  copyBtn.addEventListener("click",function(){
-    var text=copyBtn.getAttribute("data-copy")||"";
+  btn.addEventListener("click",function(){
+    var text=btn.getAttribute("data-copy")||"";
     var clip=typeof navigator!=="undefined"&&navigator.clipboard&&window.isSecureContext;
     if(clip){
       navigator.clipboard.writeText(text).then(function(){copyDone(true);},
@@ -665,6 +666,8 @@ if(copyBtn){
     }else{copyDone(copyLegacy(text));}
   });
 }
+bindCopy(document.getElementById("copy-id"));
+bindCopy(document.getElementById("copy-cloud"));
 })();
 """
 
@@ -686,9 +689,11 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 
     Before Connect the page is only the Wi-Fi form — copying the Unit ID
     then would wipe a password already on the clipboard (bench, 2026-12-21).
-    After Connect the handoff panel shows the ID with Copy ID, and a quiet
-    Cloud URL. That link is a user tap after the phone has internet, not a
-    fetch from this page.
+    After Connect the handoff panel shows the ID with Copy ID, Copy Cloud
+    link, and the full Add Device URL (Unit ID already in ``?register=``).
+    iOS Captive Network Assistant hijacks DNS while this AP is up, so the
+    https Cloud href cannot leave the sheet; Copy Cloud link is the path
+    that still works after the sheet closes. The page never fetches Cloud.
     """
     from utils import setup_copy
     from utils.identity import cloud_claim_url, get_device_id
@@ -740,10 +745,11 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <div class="id-row">
 <code id="unit-id" class="id-value">{unit}</code>
 <button type="button" id="copy-id" data-copy="{unit}">{e["copy_id"]}</button>
+<button type="button" id="copy-cloud" data-copy="{claim}">{e["copy_cloud"]}</button>
 </div>
 </div>
 <p class="muted" id="ho-next">{e["cloud_next"]}</p>
-<p class="muted"><a id="cloud-link" href="{claim}">{e["cloud_link"]}</a></p>
+<p class="muted"><a id="cloud-link" href="{claim}">{claim}</a></p>
 </section>
 <form id="form" novalidate>
 <fieldset>

@@ -24,9 +24,13 @@ en: dict[str, str] = {
     "copy_id": "Copy ID",
     "copied": "Copied",
     "copy_failed": "Select the ID and copy it",
+    "copy_cloud": "Copy Cloud link",
     "cloud_register": "Add in BlueSignal Cloud",
     "cloud_link": "cloud.bluesignal.xyz",
-    "cloud_next": ("Once back on your Wi-Fi, open cloud.bluesignal.xyz and tap Add Device."),
+    "cloud_next": (
+        "Once this sheet closes, paste the Cloud link in your browser. "
+        "This sheet cannot open Cloud while you are on BlueSignal Setup."
+    ),
     "networks": "Wi-Fi networks",
     "other": "Other network (type its name)",
     "name_label": "Network name",
@@ -122,10 +126,12 @@ es: dict[str, str] = {
     "copy_id": "Copiar ID",
     "copied": "Copiado",
     "copy_failed": "Seleccione el ID y cópielo",
+    "copy_cloud": "Copiar enlace de Cloud",
     "cloud_register": "Agregar en BlueSignal Cloud",
     "cloud_link": "cloud.bluesignal.xyz",
     "cloud_next": (
-        "Cuando vuelva a su Wi-Fi, abra cloud.bluesignal.xyz y toque Agregar dispositivo."
+        "Cuando se cierre esta pantalla, pegue el enlace de Cloud en su navegador. "
+        "Esta pantalla no puede abrir Cloud mientras está en BlueSignal Setup."
     ),
     "networks": "Redes Wi-Fi",
     "other": "Otra red (escriba su nombre)",
