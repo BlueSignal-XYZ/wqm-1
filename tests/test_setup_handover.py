@@ -96,7 +96,9 @@ def test_the_panel_says_what_happens_next(lang):
     assert 'id="handover" hidden' in page
     assert 'id="unit-card"' in page
     assert 'id="copy-id"' in page
+    assert 'id="copy-cloud"' in page
     assert 'id="cloud-link"' in page
+    assert "/cloud/commissioning/new?register=" in page
     assert "<ol>" not in page
     assert "Copy this ID before" not in page
     assert "Copie este ID antes" not in page

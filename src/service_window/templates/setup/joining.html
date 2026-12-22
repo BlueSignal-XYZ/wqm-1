@@ -5,9 +5,9 @@
 <p class="lead">Your phone will switch back to your regular Wi-Fi in a moment.
 If it can&rsquo;t connect, BlueSignal Setup will reappear.</p>
 {% include "setup/_unit_id.html" %}
-<p class="skip-note">Once back on your Wi-Fi, open
-<a class="cloud-quiet-link" href="{{ cloud_claim_url }}" rel="noopener">cloud.bluesignal.xyz</a>
-and tap Add Device.</p>
+<p class="skip-note">Once this sheet closes, paste the Cloud link in your browser.
+This sheet cannot open Cloud while you are on BlueSignal Setup.</p>
+<p class="skip-note"><a class="cloud-quiet-link" href="{{ cloud_claim_url }}" rel="noopener">{{ cloud_claim_url }}</a></p>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='joining-poll.js') }}"></script>

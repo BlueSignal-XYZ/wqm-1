@@ -300,7 +300,12 @@ class TestNoReload:
         assert 'data-copy="' + device_id + '"' in body
         assert cloud_claim_url(device_id) in body
         assert 'id="cloud-link"' in body
+        assert 'id="copy-cloud"' in body
+        assert 'data-copy="' + cloud_claim_url(device_id) + '"' in body
+        assert "copy_cloud_failed" in body
         assert "/cloud/commissioning/new?register=" in body
+        assert f'href="{cloud_claim_url(device_id)}"' in body
+        assert body.count(cloud_claim_url(device_id)) >= 2
         assert b"192.168.4.1" not in body.encode()
         # The Cloud link is a user tap after the phone has internet, not a
         # fetch the page makes while it is on the setup network.
@@ -309,6 +314,19 @@ class TestNoReload:
         assert 'fetch("https://' not in scripts
         assert "navigator.clipboard" in scripts
         assert 'execCommand("copy")' in scripts
+        assert "copy_cloud_failed" in scripts
+
+    def test_copy_failure_labels_wrap_inside_the_card(self, lang):
+        """Spanish copy_cloud_failed is longer than Copy Cloud link and
+        must not grow the button past a phone-width unit card."""
+        css = captive_portal.render_page(lang).decode("utf-8").split("<style>", 1)[1]
+        css = css.split("</style>", 1)[0]
+        block = css.split("#copy-id,#copy-cloud", 1)[1].split("}", 1)[0]
+        compact = block.replace(" ", "")
+        assert "max-width:100%" in compact
+        assert "white-space:normal" in compact
+        assert "overflow-wrap:anywhere" in compact
+        assert "align-self:flex-start" not in compact
 
     def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
         """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
@@ -319,9 +337,12 @@ class TestNoReload:
         intro = body.split('id="intro"', 1)[1].split('id="handover"', 1)[0]
         assert 'id="unit-card"' in handover
         assert 'id="copy-id"' in handover
+        assert 'id="copy-cloud"' in handover
         assert 'id="unit-card"' not in form
         assert 'id="copy-id"' not in form
+        assert 'id="copy-cloud"' not in form
         assert 'id="copy-id"' not in intro
+        assert 'id="copy-cloud"' not in intro
         assert "Copy this ID before" not in body
         assert "Copie este ID antes" not in body
         assert "qr-wrap" not in body.lower()

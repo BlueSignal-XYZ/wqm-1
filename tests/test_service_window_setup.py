@@ -553,7 +553,9 @@ class TestWizardWalkedInOrder:
         )
         assert r.status_code == 200
         assert b"Joined PondHouse. You&rsquo;re done here." in r.data
-        assert b"tap Add Device" in r.data
+        assert b"paste the Cloud link in your browser" in r.data
+        assert b"Copy Cloud link" in r.data
+        assert b"/cloud/commissioning/new?register=" in r.data
         assert b"BlueSignal-Shop" in r.data
         assert forgot["keep"] == "PondHouse"
 

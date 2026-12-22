@@ -1,9 +1,10 @@
-{# Unit ID + Copy ID. Shown on the connecting/handoff screen after Connect,
-   when the clipboard is free — not on the Wi-Fi form. #}
+{# Unit ID + Copy ID / Copy Cloud link. Shown on the connecting/handoff
+   screen after Connect, when the clipboard is free — not on the Wi-Fi form. #}
 <div class="id-block unit-id-card" id="unit-card">
     <div class="id-label">Unit ID</div>
     <div class="id-row">
         <code class="id-value" id="unit-id">{{ identity.device_id }}</code>
         <button type="button" class="btn btn-ghost" id="copy-id" data-copy="{{ identity.device_id }}">Copy ID</button>
+        <button type="button" class="btn btn-ghost" id="copy-cloud" data-copy="{{ cloud_claim_url }}">Copy Cloud link</button>
     </div>
 </div>
