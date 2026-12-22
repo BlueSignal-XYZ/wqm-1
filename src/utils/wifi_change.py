@@ -36,15 +36,17 @@ WIFI_SETUP_HOLD_S = 600
 SESSION_NAME = "wifi-setup-session.json"
 SESSION_MODE = 0o644
 WATCH_NAME = "wqm1-wifi-setup-watch"
+RESUME_NAME = "wqm1-wifi-setup-resume"
 WATCH_POLL_S = 1.0
 # A Connect tap at the deadline still gets the join budget.
 WATCH_JOIN_GRACE_S = netctl.JOIN_BUDGET_S
-OPEN_STATUSES = frozenset({"open", "acked"})
 DONE_STATUSES = frozenset({"", "joined", "expired", "pending", "aborted"})
 
 _SESSION_LOCK = threading.Lock()
 _BEGIN_LOCK = threading.Lock()
+_RESUME_LOCK = threading.Lock()
 _WATCH_STARTED = False
+_RESUME_STARTED = False
 
 
 def session_path() -> Path:
@@ -90,7 +92,9 @@ def request_wifi_setup() -> dict[str, Any]:
     """
     row = read_session()
     status = str(row.get("status") or "")
-    if status in OPEN_STATUSES:
+    # Keep an acked or still-open session, including one past its deadline:
+    # rewriting that to pending would kill the restore watch.
+    if status == "acked" or status == "open":
         return {
             "openSetup": True,
             "ssid": SETUP_SSID,
@@ -135,12 +139,22 @@ def begin_wifi_setup(*, watch: bool = True, radio: bool = False) -> dict[str, An
     The firmware process leaves it false and asks that helper over the
     socket, because ``bluesignal-wqm`` is the install user.
     """
-    if session_holds_ap() and str(read_session().get("status") or "") == "open":
-        if watch:
-            _ensure_watch()
+    status = str(read_session().get("status") or "")
+    if status == "open":
+        if session_holds_ap():
+            if watch:
+                _ensure_watch()
+            return {
+                "ok": True,
+                "already": True,
+                "ssid": SETUP_SSID,
+                "holdS": WIFI_SETUP_HOLD_S,
+            }
+        # Deadline passed. Do not raise Setup again over a restore in flight.
+        logger.info("wifi_setup: hold elapsed; not raising %s again", SETUP_SSID)
         return {
             "ok": True,
-            "already": True,
+            "expired": True,
             "ssid": SETUP_SSID,
             "holdS": WIFI_SETUP_HOLD_S,
         }
@@ -203,6 +217,45 @@ def resume_wifi_setup(*, radio: bool = False) -> dict[str, Any] | None:
             return {"ok": True, "resumed": True, "ssid": SETUP_SSID}
         return restore_previous_wifi(radio=radio)
     return None
+
+
+def kick_resume_wifi_setup() -> None:
+    """Resume an acked or expired window without blocking the caller.
+
+    ``CommandWorker`` must not wait on hostapd or a saved-network join: those
+    can run past the 60s liveness deadline and starve the supervisor
+    watchdog. One background thread at a time. An ``open`` window that is
+    still in force is left to the join-helper watch.
+    """
+    row = read_session()
+    status = str(row.get("status") or "")
+    if status == "acked" or (status == "open" and not session_holds_ap()):
+        _ensure_resume_thread()
+
+
+def _ensure_resume_thread() -> None:
+    global _RESUME_STARTED
+    with _RESUME_LOCK:
+        if _RESUME_STARTED:
+            return
+        thread = threading.Thread(
+            target=_resume_safe,
+            name=RESUME_NAME,
+            daemon=True,
+        )
+        thread.start()
+        _RESUME_STARTED = True
+
+
+def _resume_safe() -> None:
+    global _RESUME_STARTED
+    try:
+        resume_wifi_setup()
+    except Exception:  # noqa: BLE001 — a failed resume must not kill the process
+        logger.exception("wifi_setup resume failed")
+    finally:
+        with _RESUME_LOCK:
+            _RESUME_STARTED = False
 
 
 def watch_wifi_setup(

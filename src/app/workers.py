@@ -788,7 +788,7 @@ class CommandWorker(Worker):
 
     def _resume_wifi_setup(self) -> None:
         try:
-            wifi_change.resume_wifi_setup()
+            wifi_change.kick_resume_wifi_setup()
         except Exception:  # noqa: BLE001 — a stuck session must not stall commands
             logger.exception("Could not resume a wifi_setup window")
 

@@ -297,6 +297,11 @@ def _join_register_kicks(monkeypatch):
     before = set(threading.enumerate())
     yield
     for thread in threading.enumerate():
-        names = {"wqm1-register-kick", "wqm1-wifi-join", "wqm1-wifi-setup-watch"}
+        names = {
+            "wqm1-register-kick",
+            "wqm1-wifi-join",
+            "wqm1-wifi-setup-watch",
+            "wqm1-wifi-setup-resume",
+        }
         if thread.name in names and thread not in before:
             thread.join(timeout=5)

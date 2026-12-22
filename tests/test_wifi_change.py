@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 from tests.test_netctl import FakeNm, _clock
@@ -13,8 +16,10 @@ from utils.wifi_change import WIFI_SETUP_HOLD_S
 @pytest.fixture(autouse=True)
 def _reset_watch():
     wifi_change._WATCH_STARTED = False
+    wifi_change._RESUME_STARTED = False
     yield
     wifi_change._WATCH_STARTED = False
+    wifi_change._RESUME_STARTED = False
 
 
 @pytest.fixture
@@ -110,6 +115,30 @@ def test_begin_failure_rejoins_the_saved_network(monkeypatch, nm: FakeNm) -> Non
     assert wifi_change.read_session()["status"] == "joined"
 
 
+def test_expired_open_command_does_not_raise_setup_again(monkeypatch, nm: FakeNm) -> None:
+    _services(monkeypatch)
+    nm.saved = ["PondHouse"]
+    wifi_change.request_wifi_setup()
+    wifi_change.begin_wifi_setup(watch=False)
+    starts_before = sum(
+        1 for c in nm.calls if c[:3] == ["systemctl", "start", "wqm1-setup-hostapd.service"]
+    )
+    row = wifi_change.read_session()
+    row["deadline"] = 0
+    wifi_change._write_session(row)
+    again = wifi_change.request_wifi_setup()
+    assert again.get("already") is True
+    assert wifi_change.read_session()["status"] == "open"
+    opened = wifi_change.begin_wifi_setup(watch=False)
+    assert opened.get("expired") is True
+    assert wifi_change.read_session()["deadline"] == 0
+    assert wifi_change.read_session()["status"] == "open"
+    starts_after = sum(
+        1 for c in nm.calls if c[:3] == ["systemctl", "start", "wqm1-setup-hostapd.service"]
+    )
+    assert starts_after == starts_before
+
+
 def test_second_request_keeps_an_open_window(monkeypatch, nm: FakeNm) -> None:
     _services(monkeypatch)
     nm.saved = ["PondHouse"]
@@ -147,6 +176,25 @@ def test_watch_retries_when_restore_is_skipped(monkeypatch, nm: FakeNm) -> None:
     assert status == "joined"
 
 
+def test_kick_resume_does_not_wait_on_the_radio(monkeypatch, nm: FakeNm) -> None:
+    wifi_change.request_wifi_setup()
+    wifi_change.mark_acked()
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_resume(**_kw):
+        started.set()
+        assert release.wait(timeout=5)
+        return {"ok": True}
+
+    monkeypatch.setattr(wifi_change, "resume_wifi_setup", slow_resume)
+    began = time.monotonic()
+    wifi_change.kick_resume_wifi_setup()
+    assert time.monotonic() - began < 0.5
+    assert started.wait(timeout=2)
+    release.set()
+
+
 def test_resume_raises_hotspot_after_ack(monkeypatch, nm: FakeNm) -> None:
     _services(monkeypatch)
     nm.saved = ["PondHouse"]
@@ -171,6 +219,23 @@ def test_resume_does_not_drop_wifi_while_pending(monkeypatch, nm: FakeNm) -> Non
     assert extra == []
     assert nm.station is True
     assert wifi_change.read_session()["status"] == "pending"
+
+
+def test_resume_restores_when_the_open_window_has_elapsed(monkeypatch, nm: FakeNm) -> None:
+    _services(monkeypatch)
+    nm.saved = ["PondHouse"]
+    nm.station_up_rc = 0
+    wifi_change.request_wifi_setup()
+    wifi_change.begin_wifi_setup(watch=False)
+    row = wifi_change.read_session()
+    row["deadline"] = 0
+    wifi_change._write_session(row)
+    resumed = wifi_change.resume_wifi_setup(radio=True)
+    assert resumed is not None
+    assert resumed.get("mode") == "station"
+    assert nm.ap is False
+    assert nm.station is True
+    assert wifi_change.read_session()["status"] == "joined"
 
 
 def test_resume_restarts_watch_for_an_open_window(monkeypatch, nm: FakeNm) -> None:

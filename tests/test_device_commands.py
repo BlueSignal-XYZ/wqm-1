@@ -10,6 +10,8 @@ from __future__ import annotations
 import inspect
 import json
 import math
+import threading
+import time
 import urllib.error
 from datetime import UTC, datetime
 from itertools import count
@@ -39,6 +41,7 @@ from cloud.device_commands import (
 from cloud.device_hardware import Wqm1CommandHardware
 from sensors.honde import HondeChlorineSensor, HondeMultiSensor, HondeOrpSensor
 from sensors.modbus import ModbusTimeout
+from utils import wifi_change
 from utils.config import ADC_CH_PH, ConfigManager
 from utils.identity import SETUP_SSID
 from utils.wifi_change import WIFI_SETUP_HOLD_S
@@ -1427,6 +1430,40 @@ class TestWifiSetupAckBeforeAp:
             apply_device_command=dispatcher.apply,
         ).step()
         assert hw.wifi_events == ["request"]
+
+    def test_resume_does_not_block_the_command_worker(self, mock_hardware, monkeypatch):
+        wifi_change._RESUME_STARTED = False
+        wifi_change.request_wifi_setup()
+        wifi_change.mark_acked()
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_resume(**_kw):
+            started.set()
+            assert release.wait(timeout=5)
+            return {"ok": True}
+
+        monkeypatch.setattr(wifi_change, "resume_wifi_setup", slow_resume)
+        cloud = SimpleNamespace(
+            poll=lambda: {"commands": [], "configVersion": None},
+            fetch_pending_commands=lambda: [],
+            post_command_result=lambda *_a, **_k: True,
+            send_event=lambda *a, **k: None,
+        )
+        worker = CommandWorker(
+            lambda: SimpleNamespace(command_poll_s=5, cloud_enabled=True),
+            cloud,
+            StateStore(),
+            apply_command=lambda _c: None,
+            apply_device_command=lambda _c: SimpleNamespace(
+                status="rejected", result=None, message="", after_ack=None
+            ),
+        )
+        began = time.monotonic()
+        worker.step()
+        assert time.monotonic() - began < 1.0
+        assert started.wait(timeout=2)
+        release.set()
 
 
 class TestCalibrationDocsImportValues:
