@@ -650,11 +650,11 @@ function copyLegacy(text){
   if(ta.parentNode){ta.parentNode.removeChild(ta);}
   return ok;
 }
-function bindCopy(btn){
+function bindCopy(btn, failKey){
   if(!btn){return;}
   var copyWas=btn.textContent;
   function copyDone(ok){
-    btn.textContent=ok?C.copied:C.copy_failed;
+    btn.textContent=ok?C.copied:(C[failKey]||C.copy_failed);
     setTimeout(function(){btn.textContent=copyWas;},2000);
   }
   btn.addEventListener("click",function(){
@@ -666,8 +666,8 @@ function bindCopy(btn){
     }else{copyDone(copyLegacy(text));}
   });
 }
-bindCopy(document.getElementById("copy-id"));
-bindCopy(document.getElementById("copy-cloud"));
+bindCopy(document.getElementById("copy-id"), "copy_failed");
+bindCopy(document.getElementById("copy-cloud"), "copy_cloud_failed");
 })();
 """
 

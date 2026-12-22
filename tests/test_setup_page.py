@@ -302,6 +302,7 @@ class TestNoReload:
         assert 'id="cloud-link"' in body
         assert 'id="copy-cloud"' in body
         assert 'data-copy="' + cloud_claim_url(device_id) + '"' in body
+        assert "copy_cloud_failed" in body
         assert "/cloud/commissioning/new?register=" in body
         assert f'href="{cloud_claim_url(device_id)}"' in body
         assert body.count(cloud_claim_url(device_id)) >= 2
@@ -313,6 +314,7 @@ class TestNoReload:
         assert 'fetch("https://' not in scripts
         assert "navigator.clipboard" in scripts
         assert 'execCommand("copy")' in scripts
+        assert "copy_cloud_failed" in scripts
 
     def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
         """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
