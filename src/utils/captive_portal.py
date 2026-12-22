@@ -436,7 +436,8 @@ text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}}
 letter-spacing:-.02em;background:var(--card);border:1px solid var(--rule);border-radius:.5rem;
 padding:.55rem .7rem;user-select:all;white-space:nowrap;overflow-x:auto;display:block}}
 #copy-id,#copy-cloud{{background:#eef1f4;color:var(--ink);padding:.55rem .85rem;
-min-height:2.5rem;align-self:flex-start}}
+min-height:2.5rem;width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+text-align:center}}
 #cloud-link{{color:var(--body);font-weight:500;text-decoration:underline;
 overflow-wrap:anywhere;word-break:break-all}}
 [hidden]{{display:none!important}}

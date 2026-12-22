@@ -316,6 +316,18 @@ class TestNoReload:
         assert 'execCommand("copy")' in scripts
         assert "copy_cloud_failed" in scripts
 
+    def test_copy_failure_labels_wrap_inside_the_card(self, lang):
+        """Spanish copy_cloud_failed is longer than Copy Cloud link and
+        must not grow the button past a phone-width unit card."""
+        css = captive_portal.render_page(lang).decode("utf-8").split("<style>", 1)[1]
+        css = css.split("</style>", 1)[0]
+        block = css.split("#copy-id,#copy-cloud", 1)[1].split("}", 1)[0]
+        compact = block.replace(" ", "")
+        assert "max-width:100%" in compact
+        assert "white-space:normal" in compact
+        assert "overflow-wrap:anywhere" in compact
+        assert "align-self:flex-start" not in compact
+
     def test_pre_connect_is_wifi_only_and_handoff_holds_the_id(self, lang):
         """Clipboard trap, live bench 2026-12-21: Copy ID before Connect
         wiped the Wi-Fi password already on the clipboard."""

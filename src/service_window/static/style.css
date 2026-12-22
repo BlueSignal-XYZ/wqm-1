@@ -547,7 +547,14 @@ pre.output {
     overflow-x: auto;
     overflow-wrap: normal;
 }
-.unit-id-card .btn-ghost { align-self: flex-start; }
+.unit-id-card .btn-ghost {
+    align-self: stretch;
+    width: 100%;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+}
 .net-stack { display: flex; flex-direction: column; gap: 0.4rem; }
 .id-stack, .net-state, .net-ip, .url-value {
     display: block;
