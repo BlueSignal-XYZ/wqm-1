@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Print a WQM-1 setup-network label from a Pi serial.
 
-Bench machine only. The setup network is ``BlueSignal Setup`` on every unit
-and it is open (install plan §5), so the label carries that name, "No
-password", and a Wi-Fi QR code that joins it. The serial names the files
-(the unit's hostname, ``wqm1-4fd8``). It writes SVG and PDF files and prints
-those paths. The firmware never runs it.
+Bench machine only. The setup network is ``BlueSignal Setup XXXX`` (last
+4 hex of the Pi serial / derived Unit ID) and it is open, so the label
+carries that name, "No password", and a Wi-Fi QR code that joins it. The
+serial names the files (the unit's hostname, ``wqm1-4fd8``). It writes SVG
+and PDF files and prints those paths. The firmware never runs it.
 
     python3 scripts/make-unit-label.py 1000000086544fd8 --out-dir ./labels
 """
@@ -36,7 +36,7 @@ def build_label(pi_serial: str) -> dict[str, str]:
     serial = _normalise(pi_serial)
     if not serial or set(serial) == {"0"}:
         raise ValueError("Pass the Pi serial from /proc/cpuinfo (16 hex digits).")
-    ssid = ap_name()
+    ssid = ap_name(get_derived_id(serial))
     return {
         "serial": serial,
         "host": host_name(get_derived_id(serial)),

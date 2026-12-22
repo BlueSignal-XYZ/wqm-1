@@ -59,7 +59,7 @@ from utils.device_keys import (
     store_http_key,
     store_register_state,
 )
-from utils.identity import SETUP_SSID
+from utils.identity import SETUP_SSID, ap_name
 from utils.wifi_setup import WEAK_RSSI_DBM, block_code, is_weak_rssi
 
 # Live POST /v2/devices/register {} on 2026-11-02 returned:
@@ -900,7 +900,7 @@ class TestWifiSetupKeepsCommissioning:
         monkeypatch.setattr(join_service, "ensure_join_service", lambda: {"ok": True})
 
         planned = wifi_change.request_wifi_setup()
-        assert planned["ssid"] == SETUP_SSID
+        assert planned["ssid"] == ap_name()
         assert "password" not in planned
         session = wifi_change.session_path().read_text(encoding="utf-8")
         assert "password" not in session

@@ -118,3 +118,17 @@ def test_both_entry_points_take_the_key_lock(tmp_path, monkeypatch, call):
         device_keys.sign_bytes(b"message")
 
     assert taken == [device_keys.private_key_path()]
+
+
+def test_rotate_identity_key_replaces_the_seed_and_clears_http_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("BLUESIGNAL_STATE_DIR", str(tmp_path / "state"))
+    first = device_keys.ensure_keypair()
+    device_keys.store_http_key("bench-device-key")
+    device_keys.store_register_state({"status": "registered", "attempts": 3})
+
+    second = device_keys.rotate_identity_key()
+
+    assert second != first
+    assert device_keys.ensure_keypair() == second
+    assert device_keys.load_http_key() == ""
+    assert device_keys.load_register_state()["status"] == "pending"

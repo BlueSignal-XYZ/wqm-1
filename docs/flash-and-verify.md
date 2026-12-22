@@ -45,7 +45,7 @@ name.
    `config.txt` turns it off. A light that is not blinking does not mean
    the card is unread.
 4. On the phone, join the open network named on the card label
-   (**BlueSignal Setup** on current images). No password.
+   (**BlueSignal Setup XXXX**, last 4 of the Unit ID). No password.
 
 If the network is missing after 10 minutes, power off, read
 `/Volumes/bootfs/wqm1-status.txt`, and use the table in

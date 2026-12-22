@@ -1,8 +1,8 @@
-"""Post-commissioning Change Wi-Fi: open BlueSignal Setup from Cloud.
+"""Post-commissioning Change Wi-Fi: open the per-unit setup hotspot from Cloud.
 
 A ``wifi_setup`` command never carries an SSID or a password. The unit
 acks Cloud while it is still on the site network, then raises the same
-open ``BlueSignal Setup`` page used at first boot. Ownership, keys, site
+open ``BlueSignal Setup XXXX`` page used at first boot. Ownership, keys, site
 config, calibration and stored readings are not touched. The previous
 Wi-Fi profile stays saved. If nobody joins a new network within
 ``WIFI_SETUP_HOLD_S``, the hotspot comes down and the unit reconnects to
@@ -28,7 +28,7 @@ from typing import Any
 from utils import join, join_service, netctl
 from utils.atomic import atomic_write_text
 from utils.captive_portal import ensure_portal_service
-from utils.identity import SETUP_SSID
+from utils.identity import ap_name
 
 logger = logging.getLogger("wqm1.wifi_change")
 
@@ -97,7 +97,7 @@ def request_wifi_setup() -> dict[str, Any]:
     if status == "acked" or status == "open":
         return {
             "openSetup": True,
-            "ssid": SETUP_SSID,
+            "ssid": str(row.get("ssid") or ap_name()),
             "holdS": int(row.get("holdS") or WIFI_SETUP_HOLD_S),
             "already": True,
         }
@@ -106,10 +106,11 @@ def request_wifi_setup() -> dict[str, Any]:
         for item in netctl.saved_wifi()
         if isinstance(item, dict)
     ]
+    ssid = ap_name()
     _write_session(
         {
             "status": "pending",
-            "ssid": SETUP_SSID,
+            "ssid": ssid,
             "holdS": WIFI_SETUP_HOLD_S,
             "previous": previous,
             "requestedAt": time.time(),
@@ -117,7 +118,7 @@ def request_wifi_setup() -> dict[str, Any]:
     )
     return {
         "openSetup": True,
-        "ssid": SETUP_SSID,
+        "ssid": ssid,
         "holdS": WIFI_SETUP_HOLD_S,
     }
 
@@ -139,7 +140,8 @@ def begin_wifi_setup(*, watch: bool = True, radio: bool = False) -> dict[str, An
     The firmware process leaves it false and asks that helper over the
     socket, because ``bluesignal-wqm`` is the install user.
     """
-    status = str(read_session().get("status") or "")
+    row = read_session()
+    status = str(row.get("status") or "")
     if status == "open":
         if session_holds_ap():
             if watch:
@@ -147,15 +149,16 @@ def begin_wifi_setup(*, watch: bool = True, radio: bool = False) -> dict[str, An
             return {
                 "ok": True,
                 "already": True,
-                "ssid": SETUP_SSID,
+                "ssid": str(row.get("ssid") or ap_name()),
                 "holdS": WIFI_SETUP_HOLD_S,
             }
         # Deadline passed. Do not raise Setup again over a restore in flight.
-        logger.info("wifi_setup: hold elapsed; not raising %s again", SETUP_SSID)
+        ssid = str(row.get("ssid") or ap_name())
+        logger.info("wifi_setup: hold elapsed; not raising %s again", ssid)
         return {
             "ok": True,
             "expired": True,
-            "ssid": SETUP_SSID,
+            "ssid": ssid,
             "holdS": WIFI_SETUP_HOLD_S,
         }
     mark_acked()
@@ -164,14 +167,14 @@ def begin_wifi_setup(*, watch: bool = True, radio: bool = False) -> dict[str, An
         if not opened.get("ok"):
             logger.error(
                 "wifi_setup join helper could not raise %s: %s",
-                SETUP_SSID,
+                ap_name(),
                 opened.get("error") or opened,
             )
             if "ok" not in opened:
                 return {"ok": False, "error": str(opened.get("error") or "unavailable")}
         return opened
     if not _BEGIN_LOCK.acquire(blocking=False):
-        return {"ok": True, "busy": True, "ssid": SETUP_SSID, "holdS": WIFI_SETUP_HOLD_S}
+        return {"ok": True, "busy": True, "ssid": ap_name(), "holdS": WIFI_SETUP_HOLD_S}
     try:
         return _begin_wifi_setup_radio(watch=watch)
     finally:
@@ -214,7 +217,7 @@ def resume_wifi_setup(*, radio: bool = False) -> dict[str, Any] | None:
         if session_holds_ap():
             if radio or not join_service._use_socket():
                 _ensure_watch()
-            return {"ok": True, "resumed": True, "ssid": SETUP_SSID}
+            return {"ok": True, "resumed": True, "ssid": str(row.get("ssid") or ap_name())}
         return restore_previous_wifi(radio=radio)
     return None
 

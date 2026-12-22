@@ -1,7 +1,7 @@
 """
 Device Identity
 
-Two sources, one precedence, applied identically to the device id and the
+Three sources, one precedence, applied identically to the device id and the
 LoRaWAN DevEUI:
 
 1. **Provisioned** — ``bluesignal-identity.json`` on the FAT boot partition,
@@ -12,7 +12,11 @@ LoRaWAN DevEUI:
    DevEUI lives here too, because the SX1262 is on the WQM-1 HAT, not on the
    Pi — deriving it from the Pi CPU serial tied the radio's identity to the one
    component a swap replaces.
-2. **Derived** — the Raspberry Pi hardware serial, exactly as every unit in the
+2. **SD-card override** — ``wqm1-unit-id.txt`` on the card (persistent state
+   directory, else the FAT boot partition). A valid ``BS-WQM1-`` + 12 hex id
+   lets one bench Pi host several cards as distinct Cloud units at once.
+   Field units never carry this file, so they stay tied to the Pi serial.
+3. **Derived** — the Raspberry Pi hardware serial, exactly as every unit in the
    field before the label existed. No file means no change: ``BS-WQM1-`` + the
    last 12 hex of ``/proc/cpuinfo`` Serial, DevEUI = OUI prefix + last 8 hex.
 
@@ -34,10 +38,12 @@ The Pi serial is still read and reported (``hardware_identity()`` → heartbeat
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +70,17 @@ PROVISIONED_IDENTITY_PATHS: tuple[str, ...] = (
     "/boot/firmware/bluesignal-identity.json",
     "/boot/bluesignal-identity.json",
 )
+
+# Bench Unit ID override. Persistent state on the card wins; a boot-partition
+# file is for dropping an id onto a freshly flashed card before first boot.
+# Bookworm mounts the FAT partition at /boot/firmware, Bullseye at /boot.
+UNIT_ID_OVERRIDE_NAME = "wqm1-unit-id.txt"
+DEFAULT_BOOT_UNIT_ID_OVERRIDE_PATHS: tuple[str, ...] = (
+    "/boot/firmware/wqm1-unit-id.txt",
+    "/boot/wqm1-unit-id.txt",
+)
+BOOT_UNIT_ID_OVERRIDE_PATHS: tuple[str, ...] = DEFAULT_BOOT_UNIT_ID_OVERRIDE_PATHS
+DERIVED_ID_RE = re.compile(r"^BS-WQM1-([0-9a-f]{12})$")
 
 # A process may point at a different file (the fleet simulator runs N units
 # on one host, each with its own identity). This is a PATH, not an override
@@ -244,10 +261,182 @@ def get_derived_dev_eui(serial: str | None = None) -> bytes:
     return bytes.fromhex(f"{_OUI_PREFIX}{suffix}")
 
 
+def parse_unit_id(text: str | None) -> str | None:
+    """Normalize a Unit ID override to ``BS-WQM1-[0-9a-f]{12}``, or None."""
+    if not isinstance(text, str):
+        return None
+    stripped = text.strip()
+    if not stripped:
+        return None
+    line = stripped.splitlines()[0].split("#", 1)[0].strip()
+    match = re.fullmatch(r"BS-WQM1-([0-9a-f]{12})", line, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return f"BS-WQM1-{match.group(1).lower()}"
+
+
+def persistent_unit_id_override_path() -> Path:
+    """``wqm1-unit-id.txt`` in the card's persistent state directory.
+
+    ``utils.device_keys`` imports this module, so the state-dir helper is
+    imported here only when a caller needs the path.
+    """
+    from utils.device_keys import state_dir
+
+    return state_dir() / UNIT_ID_OVERRIDE_NAME
+
+
+def _read_override_file(path: Path) -> str | None:
+    try:
+        if not path.is_file():
+            return None
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        logger.warning("Unit ID override at %s unreadable — ignoring: %s", path, e)
+        return None
+    parsed = parse_unit_id(text)
+    if parsed is None:
+        logger.warning(
+            "Unit ID override at %s is not BS-WQM1- plus 12 hex digits — ignoring",
+            path,
+        )
+    return parsed
+
+
+def read_unit_id_override() -> str | None:
+    """Valid SD-card override, or None. Persistent file beats a boot file."""
+    found = _read_override_file(persistent_unit_id_override_path())
+    if found:
+        return found
+    for raw in BOOT_UNIT_ID_OVERRIDE_PATHS:
+        found = _read_override_file(Path(raw))
+        if found:
+            return found
+    return None
+
+
+def write_unit_id_override(device_id: str) -> str:
+    """Persist a validated override on the SD card. Returns the normalized id."""
+    parsed = parse_unit_id(device_id)
+    if parsed is None:
+        raise ValueError("unit id override must be BS-WQM1- plus 12 hex digits")
+    from utils.atomic import atomic_write_text
+
+    atomic_write_text(persistent_unit_id_override_path(), parsed + "\n", mode=0o644)
+    return parsed
+
+
+def clear_unit_id_override() -> None:
+    """Remove persistent and boot-partition override files when present."""
+    path = persistent_unit_id_override_path()
+    with contextlib.suppress(OSError):
+        path.unlink()
+    with contextlib.suppress(OSError):
+        path.with_name(path.name + ".tmp").unlink()
+    for raw in BOOT_UNIT_ID_OVERRIDE_PATHS:
+        boot = Path(raw)
+        with contextlib.suppress(OSError):
+            boot.unlink()
+        with contextlib.suppress(OSError):
+            boot.with_name(boot.name + ".tmp").unlink()
+
+
+def generate_bench_unit_id() -> str:
+    """A fresh ``BS-WQM1-<12-hex>`` that is not this Pi's derived id."""
+    hardware = get_derived_id()
+    for _ in range(8):
+        candidate = f"BS-WQM1-{secrets.token_hex(6)}"
+        if candidate != hardware:
+            return candidate
+    raise RuntimeError("could not generate a bench Unit ID")
+
+
+def unit_id_override_is_active() -> bool:
+    """True when the effective Unit ID is the SD-card override."""
+    return read_provisioned_identity() is None and read_unit_id_override() is not None
+
+
+def _dev_eui_from_derived_id(device_id: str) -> bytes:
+    match = DERIVED_ID_RE.match(device_id)
+    if not match:
+        return get_derived_dev_eui()
+    return bytes.fromhex(f"{_OUI_PREFIX}{match.group(1)[-8:]}")
+
+
+def _clear_cloud_dev_eui_file() -> None:
+    """Drop a Cloud-assigned DevEUI sidecar so a new bench id starts clean."""
+    try:
+        from cloud.lorawan_provision import clear_cloud_dev_eui
+
+        clear_cloud_dev_eui()
+        return
+    except Exception:  # noqa: BLE001 — tests and early import may lack cloud
+        set_runtime_dev_eui(None)
+    try:
+        from cloud.lorawan_provision import CLOUD_DEV_EUI_NAME as eui_name
+    except Exception:  # noqa: BLE001
+        eui_name = "lorawan-dev-eui"
+    from utils.device_keys import state_dir
+
+    path = state_dir() / eui_name
+    with contextlib.suppress(OSError):
+        path.unlink()
+    with contextlib.suppress(OSError):
+        path.with_name(path.name + ".tmp").unlink()
+
+
+def apply_new_bench_unit_id() -> dict[str, Any]:
+    """Generate, persist, and rotate identity for a new bench Unit ID."""
+    if read_provisioned_identity() is not None:
+        view = identity_view()
+        view["ok"] = False
+        view["error"] = "provisioned"
+        return view
+    write_unit_id_override(generate_bench_unit_id())
+    from utils.device_keys import rotate_identity_key
+
+    rotate_identity_key()
+    _clear_cloud_dev_eui_file()
+    return identity_view()
+
+
+def reset_unit_id_to_hardware() -> dict[str, Any]:
+    """Clear the SD-card override and restore the Pi hardware serial identity."""
+    if read_provisioned_identity() is not None:
+        view = identity_view()
+        view["ok"] = False
+        view["error"] = "provisioned"
+        return view
+    had = read_unit_id_override() is not None
+    clear_unit_id_override()
+    if had:
+        from utils.device_keys import rotate_identity_key
+
+        rotate_identity_key()
+        _clear_cloud_dev_eui_file()
+    return identity_view()
+
+
+def identity_view() -> dict[str, Any]:
+    """Unit ID, DevEUI, setup SSID, and Cloud link from the effective identity."""
+    device_id = get_device_id()
+    return {
+        "ok": True,
+        "device_id": device_id,
+        "dev_eui": get_dev_eui_hex(),
+        "ap_ssid": ap_name(device_id),
+        "cloud_claim_url": cloud_claim_url(device_id),
+        "hostname": host_name(device_id),
+        "override": unit_id_override_is_active(),
+        "identity_source": identity_source(),
+        "hardware_id": get_derived_id(),
+    }
+
+
 def get_device_id(serial: str | None = None) -> str:
     """
     The device's identity: provisioned label if a valid file exists, else
-    the Pi-derived id.
+    an SD-card override, else the Pi-derived id.
 
     Args:
         serial: an explicit Pi serial. When given, the derived form of THAT
@@ -259,6 +448,9 @@ def get_device_id(serial: str | None = None) -> str:
     provisioned = read_provisioned_identity()
     if provisioned is not None:
         return str(provisioned["serial"])
+    override = read_unit_id_override()
+    if override is not None:
+        return override
     return get_derived_id()
 
 
@@ -281,7 +473,8 @@ def set_runtime_dev_eui(dev_eui: str | None) -> None:
 def get_dev_eui(serial: str | None = None) -> bytes:
     """
     LoRaWAN DevEUI (8 bytes), same precedence as ``get_device_id``:
-    provisioned ``dev_eui`` if the file carries one, else a Cloud-assigned
+    provisioned ``dev_eui`` if the file carries one, else the SD-card
+    override (OUI + last 8 hex of that Unit ID), else a Cloud-assigned
     runtime value, else Pi-derived.
 
     A provisioned file with a serial but no ``dev_eui`` falls back to the
@@ -292,6 +485,9 @@ def get_dev_eui(serial: str | None = None) -> bytes:
     provisioned = read_provisioned_identity()
     if provisioned is not None and provisioned.get("dev_eui"):
         return bytes.fromhex(str(provisioned["dev_eui"]))
+    override = read_unit_id_override()
+    if override is not None and provisioned is None:
+        return _dev_eui_from_derived_id(override)
     if _runtime_dev_eui:
         return bytes.fromhex(_runtime_dev_eui)
     return get_derived_dev_eui()
@@ -307,8 +503,12 @@ def get_dev_eui_hex(serial: str | None = None) -> str:
 
 
 def identity_source() -> str:
-    """``"provisioned"`` when a valid identity file is in force, else ``"derived"``."""
-    return "provisioned" if read_provisioned_identity() is not None else "derived"
+    """``"provisioned"``, ``"override"``, or ``"derived"``."""
+    if read_provisioned_identity() is not None:
+        return "provisioned"
+    if read_unit_id_override() is not None:
+        return "override"
+    return "derived"
 
 
 def hardware_identity() -> dict[str, str]:
@@ -344,6 +544,8 @@ def get_ble_name(device_id: str | None = None) -> str:
 
 
 SETUP_SSID = "BlueSignal Setup"
+# IEEE 802.11 SSID is at most 32 octets. ``BlueSignal Setup 47FE`` is 21.
+SETUP_SSID_MAX_LEN = 32
 
 # Add Device in BlueSignal Cloud. Firmware pages (LAN ``/status``, the
 # post-Connect handoff) open this form with the Unit ID already filled.
@@ -353,15 +555,61 @@ SETUP_SSID = "BlueSignal Setup"
 CLOUD_CLAIM_BASE = "https://cloud.bluesignal.xyz/cloud/commissioning/new?register="
 
 
-def ap_name(device_id: str | None = None) -> str:
-    """The setup network's name: ``BlueSignal Setup``, for every unit.
+def _hex_tail(text: str, n: int = 4) -> str:
+    """Last ``n`` uppercase hex digits of ``text``, or ``""`` if fewer exist."""
+    hexdigits = "".join(c for c in text if c in "0123456789abcdefABCDEF")
+    if len(hexdigits) < n:
+        return ""
+    return hexdigits[-n:].upper()
 
-    Install plan §5. One name, open, with no password and no PIN: the page on
-    it sets only Wi-Fi, and BlueSignal Cloud finds the unit by its label.
-    ``device_id`` is accepted and ignored so older callers keep working; the
-    per-unit name is ``host_name``.
+
+def _usable_host_serial(serial: str | None) -> bool:
+    """True when ``serial`` is a real board id, not the all-zero fallback."""
+    if not serial:
+        return False
+    return serial != FALLBACK_PI_SERIAL and set(serial) != {"0"}
+
+
+def _ssid_tag_from_device_id(device_id: str) -> str:
+    """Last 4 hex of the effective Unit ID, or ``""`` for the all-zero fallback."""
+    if not device_id:
+        return ""
+    match = DERIVED_ID_RE.match(device_id)
+    if match and set(match.group(1)) == {"0"}:
+        return ""
+    return _hex_tail(device_id)
+
+
+def ap_name(device_id: str | None = None) -> str:
+    """The setup hotspot SSID: ``BlueSignal Setup XXXX`` per unit.
+
+    ``XXXX`` is the last 4 uppercase hex characters of the effective Unit ID
+    (SD-card override if present, else Pi hardware serial;
+    ``BS-WQM1-00004b2d47fe`` → ``BlueSignal Setup 47FE``). That is how two
+    unconfigured units at the same site stay distinct in a phone's Wi-Fi
+    list. Falls back to ``BlueSignal Setup`` only when no serial is
+    available. Stays within the 32-octet IEEE 802.11 SSID limit.
+
+    When ``device_id`` is passed (a derived id, a hex serial, or a label),
+    the suffix comes from that string so a bench label printed from a serial
+    matches the network that unit will raise.
     """
-    return SETUP_SSID
+    tag = _ssid_tag_from_device_id(device_id or "")
+    if not tag:
+        try:
+            tag = _ssid_tag_from_device_id(get_device_id())
+        except Exception:  # noqa: BLE001 — still need an SSID to raise
+            tag = ""
+    if not tag:
+        serial = get_pi_serial()
+        if _usable_host_serial(serial):
+            tag = _hex_tail(get_derived_id(serial))
+    if not tag:
+        return SETUP_SSID
+    name = f"{SETUP_SSID} {tag}"
+    if len(name.encode("utf-8")) > SETUP_SSID_MAX_LEN:
+        return SETUP_SSID
+    return name
 
 
 def host_name(device_id: str | None = None) -> str:

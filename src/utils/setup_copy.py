@@ -116,6 +116,20 @@ en: dict[str, str] = {
     "try_again": "Couldn't reach the unit. Check you are on BlueSignal Setup and try again.",
     "not_here": "Nothing here.",
     "open_setup": "Open the Wi-Fi setup page",
+    "bench_summary": "Bench / Testing",
+    "bench_lead": (
+        "Gives this SD card its own Unit ID so one Pi can stand in for several "
+        "sites. Field installs leave this closed."
+    ),
+    "bench_new": "New bench unit ID",
+    "bench_reset": "Reset to hardware serial",
+    "bench_ssid": "Setup Wi-Fi name",
+    "bench_deveui": "DevEUI",
+    "bench_done": (
+        "This card is now a new bench unit. Rejoin the setup Wi-Fi if the name changed."
+    ),
+    "bench_reset_done": "This card is back to the Pi hardware serial.",
+    "bench_failed": "Could not change the Unit ID. Try again.",
 }
 
 es: dict[str, str] = {
@@ -234,6 +248,21 @@ es: dict[str, str] = {
     ),
     "not_here": "Aquí no hay nada.",
     "open_setup": "Abrir la página de configuración del Wi-Fi",
+    "bench_summary": "Banco / pruebas",
+    "bench_lead": (
+        "Da a esta tarjeta SD su propio ID de unidad para que un solo Pi cubra "
+        "varios sitios. En el campo, deje esto cerrado."
+    ),
+    "bench_new": "Nuevo ID de unidad de banco",
+    "bench_reset": "Volver al serial del hardware",
+    "bench_ssid": "Nombre del Wi-Fi de configuración",
+    "bench_deveui": "DevEUI",
+    "bench_done": (
+        "Esta tarjeta ahora es una unidad de banco nueva. "
+        "Vuelva a unirse al Wi-Fi de configuración si el nombre cambió."
+    ),
+    "bench_reset_done": "Esta tarjeta volvió al serial del Pi.",
+    "bench_failed": "No se pudo cambiar el ID de la unidad. Inténtelo de nuevo.",
 }
 
 LANGUAGES = {"en": en, "es": es}

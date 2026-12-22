@@ -21,9 +21,9 @@ def test_label_names_the_open_network_and_carries_no_password(tmp_path, capsys):
     serial = "1000000086544fd8"
     mod = _load()
     label = mod.build_label(serial)
-    assert label["ssid"] == "BlueSignal Setup"
+    assert label["ssid"] == "BlueSignal Setup 4FD8"
     assert label["host"] == "wqm1-4fd8"
-    assert label["qr"] == "WIFI:T:nopass;S:BlueSignal Setup;;"
+    assert label["qr"] == "WIFI:T:nopass;S:BlueSignal Setup 4FD8;;"
     assert "passphrase" not in label
 
     assert mod.main([serial, "--out-dir", str(tmp_path)]) == 0

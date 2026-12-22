@@ -72,6 +72,26 @@ sys.modules["w1thermsensor"] = _w1
 
 
 @pytest.fixture(autouse=True)
+def _isolate_boot_unit_id_override(monkeypatch, tmp_path):
+    """Tests must not read or delete a real /boot wqm1-unit-id.txt."""
+    try:
+        from utils import identity
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    boot = tmp_path / "wqm1-boot-override"
+    monkeypatch.setattr(
+        identity,
+        "BOOT_UNIT_ID_OVERRIDE_PATHS",
+        (
+            str(boot / "firmware" / "wqm1-unit-id.txt"),
+            str(boot / "wqm1-unit-id.txt"),
+        ),
+    )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_runtime_dev_eui():
     """A Cloud-assigned DevEUI must not leak from one test into the next."""
     try:

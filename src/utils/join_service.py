@@ -6,7 +6,7 @@ that parses what a phone sends has no privilege beyond binding port 80. A
 join cannot run there: it stops hostapd, drops 192.168.4.1 and hands
 ``wlan0`` back to NetworkManager, and a rescan while the setup network is up
 is ``iw dev wlan0 scan ap-force``. All of that needs root. Opening
-``BlueSignal Setup`` from a Cloud ``wifi_setup`` command is the same radio
+``BlueSignal Setup XXXX`` from a Cloud ``wifi_setup`` command is the same radio
 work, so it uses this helper too: ``bluesignal-wqm`` is the install user.
 
 This service is that root half. It accepts ``join``, ``rescan``,

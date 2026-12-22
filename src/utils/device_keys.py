@@ -285,6 +285,25 @@ def _ensure_keypair_locked() -> bytes:
     return _key_from_seed(disk).public_key().export_key(format="raw")
 
 
+def rotate_identity_key() -> bytes:
+    """Replace the Ed25519 seed so a new bench Unit ID starts a clean Cloud identity.
+
+    ``ensure_keypair`` never regenerates a present seed. A bench override is
+    a new unit on the same card, so the old seed, HTTP key, and register
+    state must go with the old id.
+    """
+    with _STATE_LOCK:
+        ensure_state_dir()
+        path = private_key_path()
+        with _key_file_lock(path):
+            for stale in (path, path.with_name(path.name + ".tmp")):
+                with contextlib.suppress(OSError):
+                    stale.unlink()
+            clear_http_key()
+            store_register_state(default_register_state())
+            return _ensure_keypair_locked()
+
+
 def public_key_raw() -> bytes:
     return ensure_keypair()
 

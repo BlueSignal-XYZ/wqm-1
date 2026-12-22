@@ -192,8 +192,9 @@ An RS485 result uses the same wire names:
 
 Post-commissioning Change Wi-Fi. Cloud sends an empty payload; the unit
 acks while it is still on the site network, then opens the same open
-`BlueSignal Setup` hotspot used at first boot. The SSID and password of
-the new network are typed on the phone, on the unit, never in Cloud.
+`BlueSignal Setup XXXX` hotspot used at first boot (last 4 of the Unit
+ID). The SSID and password of the new network are typed on the phone, on
+the unit, never in Cloud.
 
 ```json
 {}
@@ -207,7 +208,7 @@ device keys, site, calibration and stored readings stay as they are. A
 fresh 2.4 GHz scan is taken before the hotspot comes up. The firmware
 process is the install user, so the existing root join helper
 (`utils.join_service`) raises and tears down the hotspot. `BlueSignal
-Setup` stays up for 600 seconds unless the installer submits a new
+Setup XXXX` stays up for 600 seconds unless the installer submits a new
 network on the page. A successful join saves that network and resumes
 Cloud on it. If the window expires without a successful new join, the
 hotspot comes down and the unit reconnects to the previously saved
@@ -220,10 +221,10 @@ session is resumed from `/run/bluesignal/wifi-setup-session.json`.
   "status": "applied",
   "result": {
     "openSetup": true,
-    "ssid": "BlueSignal Setup",
+    "ssid": "BlueSignal Setup 47FE",
     "holdS": 600
   },
-  "message": "opening BlueSignal Setup"
+  "message": "opening BlueSignal Setup 47FE"
 }
 ```
 

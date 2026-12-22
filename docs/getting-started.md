@@ -356,7 +356,7 @@ defaults. However, you should set `app_key` for LoRaWAN to work.
 
 New units are commissioned entirely from a phone browser — no SSH, no config
 files. Power the unit. If it cannot see a known Wi-Fi network it raises
-the open network **BlueSignal Setup** (no password); join it and the
+the open network **BlueSignal Setup XXXX** (no password; last 4 of the Unit ID); join it and the
 phone's captive-portal sheet opens the Wi-Fi page at
 `http://192.168.4.1/setup/` on its own. Type that address if the sheet does
 not appear. Port 8080 does not answer on the setup network. After the unit joins the site
@@ -443,7 +443,7 @@ Rules: never put home Wi-Fi or any Mac password on a card. No OTA until the benc
 2. **Flash:** Raspberry Pi Imager → Use custom → the `.img.xz`. Say **No** to OS customisation. Imager reads the card back to verify it, then ejects it. The older `~/flash-card.sh` with a hand-built image is retired; it is how a 64-bit or never-checked image ends up on a Zero W.
 3. **Verify:** reinsert the card and wait for `bootfs` to mount. `cat /Volumes/bootfs/wqm1-card.txt` shows the firmware and commit, the boards the card boots and the setup network. The build already checked that no Wi-Fi or password is on the card. The hostname is set from the serial on first boot.
 4. **Burn-in flag:** `touch /Volumes/bootfs/burnin`, then `cd ~` (a shell inside /Volumes/bootfs blocks the eject), then `diskutil eject /Volumes/bootfs`.
-5. **Boot:** put the card in the Pi on the HAT and power it on. Burn-in takes about 10 minutes, and the open **BlueSignal Setup** network comes up. It has no password.
-6. **Phone join (mandatory):** burn-in only checks that the network is up. Join BlueSignal Setup from a real phone and check that the Wi-Fi page opens.
+5. **Boot:** put the card in the Pi on the HAT and power it on. Burn-in takes about 10 minutes, and the open **BlueSignal Setup XXXX** network comes up (last 4 of the Unit ID). It has no password.
+6. **Phone join (mandatory):** burn-in only checks that the network is up. Join BlueSignal Setup XXXX from a real phone and check that the Wi-Fi page opens.
 7. **Read results:** put the card back in the mini and run `read-card-logs.sh`. It passes when `wqm1-status.txt` shows `COMMISSION: READY` and `BURN-IN: PASS`, with no undervoltage.
 8. **Commission:** run `bash ~/commission-card.sh`. It logs to `~/wqm1-commission-log.csv`.

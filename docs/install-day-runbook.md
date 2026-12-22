@@ -342,7 +342,7 @@ so a dark site is safe for two months; it is the *partially* connected site that
 silently falls behind.
 
 **T14 — the unit raises its own Wi-Fi when it cannot find yours.** A unit with
-no site network saved raises **BlueSignal Setup** (open, no password) as soon as
+no site network saved raises **BlueSignal Setup XXXX** (open, no password, last 4 of the Unit ID) as soon as
 its radio is up; one with a site network saved tries it for 90 s first. The
 phone's captive sheet opens the Wi-Fi page at `http://192.168.4.1/setup/` (port
 80). That page sets only Wi-Fi; port 8080 answers nothing on the setup network.

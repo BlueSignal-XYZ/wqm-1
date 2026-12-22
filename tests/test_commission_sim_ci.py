@@ -114,6 +114,23 @@ def test_scenarios_cover_pi4_and_zero2w_join_and_recovery():
     src = (ROOT / "tools" / "sim" / "commission.py").read_text(encoding="utf-8")
     for phrase in recovery_checks:
         assert phrase in src
+    assert "hotspot SSID is unique per unit" in src
+
+
+def test_simulator_pins_a_per_unit_setup_ssid():
+    """The sim unit is BS-WQM1-00004b2d47fe → BlueSignal Setup 47FE."""
+    from utils.identity import SETUP_SSID_MAX_LEN, ap_name, get_derived_id
+
+    commission = _load_commission()
+    assert commission.SIM_PI_SERIAL == "100000004b2d47fe"
+    assert commission.SIM_SETUP_SSID == "BlueSignal Setup 47FE"
+    derived = get_derived_id(commission.SIM_PI_SERIAL)
+    assert derived == "BS-WQM1-00004b2d47fe"
+    assert ap_name(derived) == commission.SIM_SETUP_SSID
+    assert len(commission.SIM_SETUP_SSID.encode("utf-8")) <= SETUP_SSID_MAX_LEN
+    src = (ROOT / "tools" / "sim" / "unit.py").read_text(encoding="utf-8")
+    assert "ap_credentials()" in src
+    assert "from utils.identity import SETUP_SSID" not in src
 
 
 def test_board_and_radio_agree():

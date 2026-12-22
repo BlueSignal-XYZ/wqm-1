@@ -233,13 +233,39 @@ class TestHardwareIdentity:
 
 
 class TestApName:
-    def test_every_unit_raises_one_open_setup_network(self):
-        """Install plan §5: one name on every unit, whatever its id."""
-        from utils.identity import SETUP_SSID, ap_name
+    def test_derived_id_gets_last_four_uppercase_hex(self):
+        from utils.identity import SETUP_SSID, SETUP_SSID_MAX_LEN, ap_name
 
         assert SETUP_SSID == "BlueSignal Setup"
-        for device_id in ("WQM-10001", "BS-WQM1-0000a92e4e7d", "SIM-WQM1-00007", None):
-            assert ap_name(device_id) == "BlueSignal Setup"
+        assert ap_name("BS-WQM1-00004b2d47fe") == "BlueSignal Setup 47FE"
+        assert ap_name("BS-WQM1-0000a92e4e7d") == "BlueSignal Setup 4E7D"
+        assert len(ap_name("BS-WQM1-00004b2d47fe").encode("utf-8")) <= SETUP_SSID_MAX_LEN
+
+    def test_pi_serial_argument_uses_the_same_rule(self):
+        from utils.identity import ap_name
+
+        assert ap_name("100000004b2d47fe") == "BlueSignal Setup 47FE"
+
+    def test_two_units_do_not_share_an_ssid(self):
+        from utils.identity import ap_name
+
+        a = ap_name("BS-WQM1-00004b2d47fe")
+        b = ap_name("BS-WQM1-0000a92e4e7d")
+        assert a != b
+        assert a.startswith("BlueSignal Setup ")
+        assert b.startswith("BlueSignal Setup ")
+
+    def test_fallback_serial_keeps_the_shared_name(self, monkeypatch):
+        from utils import identity
+
+        monkeypatch.setattr(identity, "get_pi_serial", lambda: identity.FALLBACK_PI_SERIAL)
+        assert identity.ap_name() == identity.SETUP_SSID
+
+    def test_reads_the_host_serial_when_no_id_is_passed(self, monkeypatch):
+        from utils import identity
+
+        monkeypatch.setattr(identity, "get_pi_serial", lambda: "100000004b2d47fe")
+        assert identity.ap_name() == "BlueSignal Setup 47FE"
 
     def test_the_hostname_keeps_the_per_unit_rule(self):
         from utils.identity import host_name

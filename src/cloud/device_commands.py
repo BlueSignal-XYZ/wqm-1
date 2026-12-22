@@ -23,6 +23,7 @@ from typing import Any, Protocol
 
 from sensors.honde import HondeChlorineSensor, HondeMultiSensor, HondeOrpSensor
 from utils.atomic import atomic_write_text
+from utils.identity import ap_name
 
 logger = logging.getLogger("wqm1.device_commands")
 
@@ -508,6 +509,6 @@ class DeviceCommandDispatcher:
         return CommandOutcome(
             status="applied",
             result=result,
-            message="opening BlueSignal Setup",
+            message=f"opening {ap_name()}",
             after_ack=self._hardware.begin_wifi_setup,
         )
