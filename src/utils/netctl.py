@@ -11,8 +11,9 @@ without the page first saying what is about to happen to the connection.
 Two jobs (commissioning plan, PR 4):
 
 * **The access point.** At boot, if no known Wi-Fi network associates within
-  ``AP_GRACE_S``, raise the open setup network ``BlueSignal Setup`` (install
-  plan §5; the same name on every unit, no password). It is a FALLBACK,
+  ``AP_GRACE_S``, raise the open setup network ``BlueSignal Setup XXXX``
+  (last 4 hex of the derived Unit ID / Pi serial; ``BlueSignal Setup`` only
+  when no serial is available). It is a FALLBACK,
   never concurrent with a station link — AP+STA on ``brcmfmac`` is fragile, so
   the rule avoids the question. Zero W, Zero 2 W, Pi 3 and Pi 4 all expose
   the onboard radio as ``wlan0`` under that driver (the chip differs; this
@@ -98,6 +99,7 @@ from utils.captive_portal import (
 )
 from utils.captive_portal import read_mode as read_portal_mode
 from utils.cardmove import confirm_binding, wifi_reconfirm_required
+from utils.identity import ap_name
 from utils.wifi_setup import (
     CAPTIVE_JOIN_MESSAGE,
     annotate_network,
@@ -336,16 +338,16 @@ def _nmcli(*args: str, timeout: float = 15.0) -> tuple[int, str, str]:
 
 
 def ap_credentials() -> tuple[str, str | None]:
-    """(SSID, passphrase) for the setup network: ``("BlueSignal Setup", None)``.
+    """(SSID, passphrase) for the setup network: ``(ap_name(), None)``.
 
-    Install plan §5: the setup network is open. The page on it sets only the
-    unit's Wi-Fi (spec decision 1) and the Service Window is closed to it
-    (§3, §4), so a passphrase protected nothing a phone could reach there.
-    An ``ap_passphrase`` a bench card still carries is ignored.
+    The SSID is ``BlueSignal Setup XXXX`` from the last 4 hex of the derived
+    Unit ID / Pi serial, or ``BlueSignal Setup`` when no serial is available.
+    The network is open. The page on it sets only the unit's Wi-Fi (spec
+    decision 1) and the Service Window is closed to it (§3, §4), so a
+    passphrase protected nothing a phone could reach there. An
+    ``ap_passphrase`` a bench card still carries is ignored.
     """
-    from utils.identity import SETUP_SSID
-
-    return SETUP_SSID, None
+    return ap_name(), None
 
 
 def _regdom(text: str) -> str:

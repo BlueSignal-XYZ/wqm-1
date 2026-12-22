@@ -98,9 +98,11 @@ touch /Volumes/bootfs/burnin && cd ~ && diskutil eject /Volumes/bootfs
 3. The green light on the Pi stops blinking once Linux starts. `config.txt`
    turns it off. A light that isn't blinking does not mean the card isn't
    being read.
-4. The setup network appears on your phone: **BlueSignal Setup**. Open,
-   no password, the same name on every unit (the *Setup network* line on
-   the card label). It is not a per-unit name.
+4. The setup network appears on your phone: **BlueSignal Setup XXXX**.
+   Open, no password. `XXXX` is the last 4 characters of the Unit ID
+   (uppercase hex of the Pi serial), so two units powered on at the same
+   site do not share a name. The *Setup network* line on the card label
+   says the same pattern.
 
 ## 5b. Phone: Wi-Fi, Copy Cloud link, Cloud
 
@@ -130,6 +132,26 @@ Rejoin it; the page already says which check failed. The longer installer
 checklist is [flash-and-verify.md](flash-and-verify.md). Phone screens:
 [site-flow-v2.md](site-flow-v2.md).
 
+## 5c. Bench: one Pi, several site cards
+
+Field units keep the Unit ID from the Pi hardware serial
+(`BS-WQM1-<12-hex>`). Swapping the SD card in a customer Pi does not
+change that id.
+
+On the bench, one Pi and several cards can stand in for several Cloud
+units at once. Open **Bench / Testing** on the setup page:
+
+1. **New bench unit ID** writes a unique `BS-WQM1-<12-hex>` onto that
+   card, rotates the identity key, and updates the Unit ID, DevEUI,
+   Copy Cloud link, and setup Wi-Fi name (`BlueSignal Setup XXXX`).
+2. **Reset to hardware serial** clears the override so the card is
+   again the Pi it is sitting in.
+
+The override lives on the card (`/var/lib/bluesignal/wqm1-unit-id.txt`,
+or drop `wqm1-unit-id.txt` onto the boot partition before first boot).
+Put the card back in later and it comes online as that same Cloud unit
+— no unlink. Field installs leave **Bench / Testing** closed.
+
 ## 6. No setup network after 10 minutes
 
 Power the Pi off, put the card in the Mac, and read what the Pi wrote:
@@ -149,7 +171,7 @@ cat /Volumes/bootfs/wqm1-status.txt
 | `COMMISSION: FAIL: adc faulted` | The analog board did not answer. | Expected on a bench Pi with no HAT, or a HAT with no 24 V. On a full unit: reseat the HAT and power it from 24 V. |
 | `station: ok <ip>` | The unit joined a Wi-Fi saved on the card, so it doesn't raise the setup network. | The card was customised in Imager. Write it again and choose **No** to customisation. |
 | `power: undervoltage seen` | Weak supply or cable. | Use a better supply and a short cable. |
-| `COMMISSION: READY` | The unit is fine. | Look for **BlueSignal Setup** again, and give the phone a minute to rescan. |
+| `COMMISSION: READY` | The unit is fine. | Look for **BlueSignal Setup XXXX** again (last 4 of the Unit ID), and give the phone a minute to rescan. |
 
 ## 7. Phone and LAN (after the card has booted)
 

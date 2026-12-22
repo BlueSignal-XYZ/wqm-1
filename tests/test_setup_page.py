@@ -169,18 +169,26 @@ class TestNothingElseAnswers:
         assert b"fonts.googleapis" not in page
         assert resp.getheader("Location") is None
 
-    def test_classify_names_only_the_page_and_four_routes(self):
+    def test_classify_names_only_the_page_and_api_routes(self):
         assert captive_portal.classify_request("/", "192.168.4.1") == "page"
         assert captive_portal.classify_request("/setup/", "192.168.4.1") == "page"
         assert captive_portal.classify_request("/api/networks", "192.168.4.1") == "api:networks"
         assert captive_portal.classify_request("/api/state", "192.168.4.1") == "api:state"
+        assert captive_portal.classify_request("/api/identity", "192.168.4.1") == "api:identity"
         assert captive_portal.classify_request("/api/join", "192.168.4.1", "POST") == "api:join"
         assert captive_portal.classify_request("/api/rescan", "192.168.4.1", "POST") == "api:rescan"
+        named = captive_portal.classify_request("/api/bench-id", "192.168.4.1", "POST")
+        assert named == "api:bench_id"
+        assert (
+            captive_portal.classify_request("/api/bench-id-reset", "192.168.4.1", "POST")
+            == "api:bench_id_reset"
+        )
         font_path = "/fonts/outfit.woff2"
         assert captive_portal.classify_request(font_path, "192.168.4.1") == "font"
         assert captive_portal.classify_request(font_path, "192.168.4.1", "HEAD") == "font"
         assert captive_portal.classify_request("/settings", "192.168.4.1") == "not_found"
         assert captive_portal.classify_request("/api/join", "example.com", "POST") == "redirect"
+        assert captive_portal.classify_request("/api/bench-id", "192.168.4.1") == "not_found"
 
     def test_another_sites_post_is_refused(self, portal):
         for headers in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"}):
@@ -909,3 +917,84 @@ class TestPasswordStaysOut:
         for path in Path(unit).rglob("*"):
             if path.is_file():
                 assert self.SECRET.encode() not in path.read_bytes(), path
+
+
+class TestBenchUnitIdPortal:
+    PI_SERIAL = "10000000a92e4e7d"
+
+    @pytest.fixture(autouse=True)
+    def _pi(self, unit, monkeypatch):
+        from utils import identity
+
+        monkeypatch.setattr(identity, "get_pi_serial", lambda: self.PI_SERIAL)
+        monkeypatch.setenv(identity.IDENTITY_FILE_ENV, str(unit / "missing.json"))
+        captive_portal.clear_page_cache()
+
+    def test_identity_api_reports_pi_serial_by_default(self, portal):
+        from utils.identity import cloud_claim_url
+
+        status, view = _json(portal, "GET", "/api/identity")
+        assert status == 200
+        assert view["device_id"] == "BS-WQM1-0000a92e4e7d"
+        assert view["dev_eui"] == "0018B200A92E4E7D"
+        assert view["ap_ssid"] == "BlueSignal Setup 4E7D"
+        assert view["cloud_claim_url"] == cloud_claim_url("BS-WQM1-0000a92e4e7d")
+        assert view["override"] is False
+
+    def test_new_bench_id_persists_rotates_key_and_updates_ssid(self, portal):
+        from utils import device_keys, identity
+
+        pk_before = device_keys.ensure_keypair()
+        status, view = _json(portal, "POST", "/api/bench-id", {})
+        assert status == 200
+        assert view["ok"] is True
+        assert identity.DERIVED_ID_RE.match(view["device_id"])
+        assert view["device_id"] != "BS-WQM1-0000a92e4e7d"
+        assert view["override"] is True
+        assert view["ap_ssid"] == identity.ap_name(view["device_id"])
+        assert view["dev_eui"] == identity.get_dev_eui_hex()
+        assert view["cloud_claim_url"].endswith(view["device_id"])
+        assert identity.get_device_id() == view["device_id"]
+        assert identity.persistent_unit_id_override_path().is_file()
+        assert device_keys.ensure_keypair() != pk_before
+
+        status, again = _json(portal, "GET", "/api/identity")
+        assert status == 200
+        assert again["device_id"] == view["device_id"]
+        assert again["ap_ssid"] == view["ap_ssid"]
+
+    def test_reset_restores_hardware_serial(self, portal):
+        from utils import identity
+
+        created = _json(portal, "POST", "/api/bench-id", {})[1]
+        assert created["override"] is True
+        status, view = _json(portal, "POST", "/api/bench-id-reset", {})
+        assert status == 200
+        assert view["ok"] is True
+        assert view["override"] is False
+        assert view["device_id"] == "BS-WQM1-0000a92e4e7d"
+        assert view["dev_eui"] == "0018B200A92E4E7D"
+        assert view["ap_ssid"] == "BlueSignal Setup 4E7D"
+        assert view["cloud_claim_url"].endswith("BS-WQM1-0000a92e4e7d")
+        assert identity.read_unit_id_override() is None
+
+    def test_bench_post_from_another_site_is_refused(self, portal):
+        status, answer = _json(
+            portal,
+            "POST",
+            "/api/bench-id",
+            {},
+            headers={"Origin": "http://evil.example"},
+        )
+        assert status == 403
+        assert answer["error"] == "try_again"
+
+    def test_page_hides_bench_controls_in_a_details_block(self, portal):
+        resp, page = _call(portal, "GET", "/setup/")
+        assert resp.status == 200
+        html = page.decode("utf-8")
+        assert 'class="bench"' in html
+        assert "bench-new" in html
+        assert setup_copy.en["bench_new"] in html
+        assert setup_copy.en["bench_reset"] in html
+        assert 'id="bench-reset" hidden' in html or 'id="bench-reset"hidden' in html

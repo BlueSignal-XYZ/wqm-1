@@ -91,9 +91,9 @@ def test_hostname_follows_the_board_every_boot(tmp_path):
         line for line in text.splitlines() if line and not line.lstrip().startswith("#")
     )
     assert "identity-done" not in code
-    # Install plan §5: the SSID is "BlueSignal Setup" on every unit, so the
-    # hostname comes from host_name(). ap_name() here fails the regex and
-    # falls back to the Pi serial without a word.
+    # The SSID is BlueSignal Setup XXXX from ap_name(); the hostname still
+    # comes from host_name(). ap_name() here fails the regex and falls
+    # back to the Pi serial without a word.
     assert "host_name()" in code
     assert "ap_name" not in code
 

@@ -13,6 +13,7 @@ or if Cloud echoes the same DevEUI the firmware already derived.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -170,6 +171,16 @@ def restore_cloud_dev_eui() -> str | None:
         return stored
     set_runtime_dev_eui(None)
     return None
+
+
+def clear_cloud_dev_eui() -> None:
+    """Drop a persisted Cloud DevEUI so a new bench Unit ID does not reuse it."""
+    path = cloud_dev_eui_path()
+    with contextlib.suppress(OSError):
+        path.unlink()
+    with contextlib.suppress(OSError):
+        path.with_name(path.name + ".tmp").unlink()
+    set_runtime_dev_eui(None)
 
 
 def persist_from_cloud_payload(

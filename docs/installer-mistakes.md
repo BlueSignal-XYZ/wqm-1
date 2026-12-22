@@ -122,10 +122,11 @@ python3 scripts/make-unit-label.py <pi-serial> --out-dir ./labels
 ```
 
 That writes an SVG and a PDF named after the unit's hostname
-(`wqm1-4fd8-setup-label.svg`): the network name **BlueSignal Setup**,
-"No password", and a Wi-Fi QR code (`WIFI:T:nopass;S:BlueSignal Setup;;`).
-The phone camera joins the setup network from the QR. The network is the
-same on every unit and has no password (install plan §5).
+(`wqm1-4fd8-setup-label.svg`): the network name **BlueSignal Setup 4FD8**,
+"No password", and a Wi-Fi QR code
+(`WIFI:T:nopass;S:BlueSignal Setup 4FD8;;`). The phone camera joins the
+setup network from the QR. `XXXX` is the last 4 hex of the Pi serial /
+Unit ID, so two units at the same site do not share a name.
 
 The script runs on the bench computer and prints the file paths.
 See also [burn-in.md](burn-in.md).

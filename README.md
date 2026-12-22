@@ -8,12 +8,12 @@
 
 ## Self-setup quickstart
 
-Flash a card from this repo, join **BlueSignal Setup**, put the unit on your Wi-Fi, add it in Cloud. Same path for a **Raspberry Pi 4** and a **Raspberry Pi Zero 2 W**. Full write-up: [docs/flash-a-card.md](docs/flash-a-card.md). Phone screens: [docs/site-flow-v2.md](docs/site-flow-v2.md).
+Flash a card from this repo, join **BlueSignal Setup XXXX** (last 4 of the Unit ID), put the unit on your Wi-Fi, add it in Cloud. Same path for a **Raspberry Pi 4** and a **Raspberry Pi Zero 2 W**. Full write-up: [docs/flash-a-card.md](docs/flash-a-card.md). Phone screens: [docs/site-flow-v2.md](docs/site-flow-v2.md).
 
 1. **Get the image.** [Releases](https://github.com/BlueSignal-XYZ/wqm-1/releases) (or **Actions → Card image**) → `wqm1-pi-zero-<commit>.img.xz`. One file for Pi 4 and Zero 2 W. Leave it compressed; Imager reads `.img.xz`.
 2. **Flash.** [Raspberry Pi Imager](https://www.raspberrypi.com/software/) → choose your board → **Use custom** → that file. When Imager offers OS customisation (hostname, user, Wi-Fi), choose **No**. Customisation would hide the setup network.
 3. **Power on.** Card in the Pi. A Zero 2 W sits on the HAT; a Pi 4 uses a straight 40-pin cable, pin 1 to pin 1. Power from the HAT 24 V screw terminal, or from the Pi's own port on the bench — never both. First boot can take up to 10 minutes.
-4. **Join BlueSignal Setup.** Open network, no password, **same name on every unit**. The Wi-Fi page should open by itself. If it does not, stay on that network and open `http://192.168.4.1/setup/`.
+4. **Join BlueSignal Setup XXXX.** Open network, no password. `XXXX` is the last 4 characters of the Unit ID (uppercase hex of the Pi serial), so two units at the same site do not share a name. The Wi-Fi page should open by itself. If it does not, stay on that network and open `http://192.168.4.1/setup/`.
 5. **Connect.** Pick your home Wi-Fi, paste or type the password, tap **Connect**. That screen is Wi-Fi only — do not copy the Unit ID yet (it would wipe a password already on the clipboard).
 6. **Copy the Cloud link.** After Connect, the same sheet shows **Connecting to &lt;your network&gt;**, then the Unit ID. Tap **Copy Cloud link** (the URL already carries the Unit ID). The setup sheet cannot open Cloud while you are on BlueSignal Setup.
 7. **Add in Cloud.** Once the phone is back on your Wi-Fi, paste the copied URL in the browser (`https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`) and tap **Add Device**.
@@ -148,7 +148,7 @@ sudo apt-get install -y git
 ## Getting Started (from Raspberry Pi OS)
 
 The usual path is the **Self-setup quickstart** above: flash the release
-card image, join **BlueSignal Setup**, finish in Cloud. No SSH.
+card image, join **BlueSignal Setup XXXX**, finish in Cloud. No SSH.
 
 The steps below install firmware onto a stock Raspberry Pi OS Lite card.
 Use them when you are developing on the Pi. Production bench cards follow
@@ -277,7 +277,7 @@ it with before/after state, a config and database backup, and a diagnostics run
 ### Step 3b — Commission from a phone (no SSH)
 
 On a card image this is the whole path (see **Self-setup quickstart**).
-Power the unit and join **BlueSignal Setup** (open, no password). The
+Power the unit and join **BlueSignal Setup XXXX** (open, no password; last 4 of the Unit ID). The
 Wi-Fi page opens by itself, or open `http://192.168.4.1/setup/`. Pick
 the site Wi-Fi, tap **Connect**, then **Copy Cloud link**
 on the handoff screen. Finish in BlueSignal Cloud: paste the copied URL

@@ -72,6 +72,18 @@ def test_the_hotspot_scan_parses_as_the_real_iw_scan_does(radio):
     assert all(n["security"] == "wpa_psk" for n in found)
 
 
+def test_hostapd_cli_reports_the_per_unit_ssid_from_conf(radio, tmp_path, monkeypatch):
+    conf = tmp_path / "hostapd.conf"
+    conf.write_text("interface=wlan0\nssid=BlueSignal Setup 47FE\nchannel=6\n")
+    monkeypatch.setenv("WQM1_HOSTAPD_CONF", str(conf))
+    radio.systemctl(["start", "wqm1-setup-hostapd.service"])
+    rc, out, _ = radio.hostapd_cli(["status"])
+    assert rc == 0
+    assert "ssid[0]=BlueSignal Setup 47FE" in out
+    state = json.loads((tmp_path / "radio.json").read_text())
+    assert state["ap_ssid"] == "BlueSignal Setup 47FE"
+
+
 def test_device_status_reads_as_the_real_state_queries_expect(radio):
     _, out, _ = radio.nmcli(["-t", "-f", "DEVICE,STATE", "device", "status"])
     assert out == "wlan0:disconnected"

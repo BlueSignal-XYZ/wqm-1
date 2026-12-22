@@ -7,13 +7,15 @@ sim directory. The code under test is the real code: ``utils.join_service``
 as root, ``utils.captive_portal`` as an unprivileged user, as their systemd
 units run them on a Pi.
 
-Two seams are set here, both for things this machine cannot answer:
+Three seams are set here, for things this machine cannot answer:
 
 * the radio's bands (no ``/proc/device-tree/model`` in a container):
   ``WQM1_SIM_RADIO=dual`` is a Pi 3B+/4B radio, anything else a 2.4 GHz-only
   one (Zero W, Zero 2 W, 3B);
 * where systemd units are written (``ensure_ap_units``), so nothing lands in
-  the machine's own ``/etc/systemd/system``.
+  the machine's own ``/etc/systemd/system``;
+* a fake ``/proc/cpuinfo`` Serial so ``ap_name()`` raises ``BlueSignal Setup
+  XXXX`` for this unit instead of the host's serial (or the shared fallback).
 
     python3 tools/sim/unit.py start-ap | join-service | portal
 """
@@ -29,12 +31,15 @@ sys.path.insert(0, str(REPO / "src"))
 
 
 def _seams() -> None:
-    from utils import netctl, wifi_radio
+    from utils import identity, netctl, wifi_radio
 
     dual = os.environ.get("WQM1_SIM_RADIO") == "dual"
     wifi_radio._CACHED_BANDS = frozenset({"2.4", "5"}) if dual else frozenset({"2.4"})
     sim = Path(os.environ["WQM1_SIM_DIR"])
     netctl.SYSTEMD_DIR = sim / "systemd"
+    cpuinfo = sim / "cpuinfo"
+    if cpuinfo.is_file():
+        identity._PROC_CPUINFO = str(cpuinfo)
 
 
 def main(argv: list[str]) -> int:
@@ -46,9 +51,9 @@ def main(argv: list[str]) -> int:
         fmt = "%(asctime)s %(levelname)s [start-ap] %(message)s"
         logging.basicConfig(level=logging.INFO, format=fmt)
         from utils import netctl
-        from utils.identity import SETUP_SSID
 
-        result = netctl.start_ap(SETUP_SSID)
+        ssid, passphrase = netctl.ap_credentials()
+        result = netctl.start_ap(ssid, passphrase)
         netctl.refresh_scan_cache()
         print("ok" if result.get("ok") else f"failed: {result.get('error')}")
         return 0 if result.get("ok") else 1

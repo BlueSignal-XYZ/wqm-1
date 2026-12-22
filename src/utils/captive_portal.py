@@ -20,6 +20,9 @@ page itself:
 * ``POST /api/join`` ``{ssid, password, hidden, keep_space, trim_ack}``:
   validated here, then started by ``utils.join_service``.
 * ``GET /api/state``: the last join (``utils.join.read_state``).
+* ``GET /api/identity``: effective Unit ID, DevEUI, setup SSID, Cloud link.
+* ``POST /api/bench-id``: new SD-card Unit ID for bench testing (rotates the
+  identity key). ``POST /api/bench-id-reset`` restores the Pi serial.
 * ``GET /fonts/outfit.woff2``: the bundled Outfit font (same file Flask
   serves on 8080). Offline, same origin, no CDN.
 * Anything else: 404 with one line that links ``/setup/``.
@@ -321,8 +324,12 @@ _API_ROUTES = {
     ("HEAD", "/api/networks"): "networks",
     ("GET", "/api/state"): "state",
     ("HEAD", "/api/state"): "state",
+    ("GET", "/api/identity"): "identity",
+    ("HEAD", "/api/identity"): "identity",
     ("POST", "/api/join"): "join",
     ("POST", "/api/rescan"): "rescan",
+    ("POST", "/api/bench-id"): "bench_id",
+    ("POST", "/api/bench-id-reset"): "bench_id_reset",
 }
 
 
@@ -332,7 +339,7 @@ def classify_request(path: str, host: str, method: str = "GET") -> str:
     Probes redirect even when the Host is our own address. Any other host is
     a name dnsmasq pointed here: redirect, so typing a URL opens the setup
     page instead of whatever that site would have been. On our own address
-    only the page, the local Outfit font, and the four API routes answer (I1).
+    only the page, the local Outfit font, and the API routes answer (I1).
     """
     if is_probe(path, host):
         return "redirect"
@@ -440,6 +447,13 @@ min-height:2.5rem;width:100%;max-width:100%;white-space:normal;overflow-wrap:any
 text-align:center}}
 #cloud-link{{color:var(--body);font-weight:500;text-decoration:underline;
 overflow-wrap:anywhere;word-break:break-all}}
+details.bench{{margin:1.4rem 0 0;padding:.7rem .8rem;border:1px solid var(--rule);
+border-radius:.75rem;background:var(--card);color:var(--body);font-size:.9rem}}
+details.bench summary{{cursor:pointer;font-weight:650;color:var(--muted);
+letter-spacing:.04em;text-transform:uppercase;font-size:.75rem}}
+details.bench code{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem;
+overflow-wrap:anywhere}}
+#bench-new,#bench-reset{{width:100%;background:#eef1f4;color:var(--ink);margin:.35rem 0 0}}
 [hidden]{{display:none!important}}
 """
 
@@ -668,10 +682,54 @@ function bindCopy(btn, failKey){
   });
 }
 bindCopy(document.getElementById("copy-cloud"), "copy_cloud_failed");
+function applyIdentity(id){
+  if(!id||!id.device_id){return;}
+  var unit=document.getElementById("unit-id");
+  if(unit) unit.textContent=id.device_id;
+  var benchUnit=document.getElementById("bench-unit-id");
+  if(benchUnit) benchUnit.textContent=id.device_id;
+  var copy=document.getElementById("copy-cloud");
+  if(copy) copy.setAttribute("data-copy", id.cloud_claim_url||"");
+  var link=document.getElementById("cloud-link");
+  if(link){
+    link.setAttribute("href", id.cloud_claim_url||"");
+    link.textContent=id.cloud_claim_url||"";
+  }
+  var ssid=document.getElementById("bench-ssid");
+  if(ssid) ssid.textContent=id.ap_ssid||"";
+  var eui=document.getElementById("bench-deveui");
+  if(eui) eui.textContent=id.dev_eui||"";
+  var reset=document.getElementById("bench-reset");
+  if(reset) reset.hidden=!id.override;
+}
+function benchPost(path, doneKey){
+  var note=document.getElementById("bench-note");
+  post(path,{}).then(function(id){
+    if(id&&id.ok){
+      applyIdentity(id);
+      if(note) note.textContent=C[doneKey]||"";
+    }else if(note){note.textContent=C.bench_failed;}
+  },function(){if(note) note.textContent=C.bench_failed;});
+}
+var benchNew=document.getElementById("bench-new");
+if(benchNew){
+  benchNew.addEventListener("click",function(){benchPost("/api/bench-id","bench_done");});
+}
+var benchReset=document.getElementById("bench-reset");
+if(benchReset){
+  benchReset.addEventListener("click",function(){
+    benchPost("/api/bench-id-reset","bench_reset_done");
+  });
+}
 })();
 """
 
 _PAGE_CACHE: dict[str, bytes] = {}
+
+
+def clear_page_cache() -> None:
+    """Drop cached HTML after the effective Unit ID changes."""
+    _PAGE_CACHE.clear()
 
 
 def _script_json(value: Any) -> str:
@@ -697,15 +755,34 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     button: a phone cannot copy two things at once.
     """
     from utils import setup_copy
-    from utils.identity import cloud_claim_url, get_device_id
+    from utils.identity import (
+        SETUP_SSID,
+        ap_name,
+        cloud_claim_url,
+        get_dev_eui_hex,
+        identity_view,
+    )
 
     if lang not in setup_copy.LANGUAGES:
         lang = "en"
+    override = False
+    ssid = SETUP_SSID
+    deveui = ""
     if device_id is None:
         try:
-            device_id = get_device_id()
+            view = identity_view()
+            device_id = str(view["device_id"])
+            ssid = str(view.get("ap_ssid") or SETUP_SSID)
+            deveui = str(view.get("dev_eui") or "")
+            override = bool(view.get("override"))
         except Exception:  # noqa: BLE001 — the Wi-Fi form still has to render
             device_id = "BS-WQM1-unknown"
+    else:
+        ssid = ap_name(device_id)
+        try:
+            deveui = get_dev_eui_hex()
+        except Exception:  # noqa: BLE001
+            deveui = ""
     cache_key = f"{lang}:{device_id}"
     cached = _PAGE_CACHE.get(cache_key)
     if cached is not None:
@@ -714,6 +791,9 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
     e = {key: html.escape(value, quote=True) for key, value in c.items()}
     unit = html.escape(device_id, quote=True)
     claim = html.escape(cloud_claim_url(device_id), quote=True)
+    ssid_html = html.escape(ssid, quote=True)
+    eui_html = html.escape(deveui, quote=True)
+    reset_hidden = "" if override else " hidden"
     script = _PAGE_JS % {
         "poll_ms": POLL_MS,
         "poll_timeout_ms": POLL_TIMEOUT_MS,
@@ -775,6 +855,16 @@ def render_page(lang: str = "en", device_id: str | None = None) -> bytes:
 <p class="muted">{e["drop_warning"]}</p>
 <button type="submit" id="connect">{e["connect"]}</button>
 </form>
+<details class="bench">
+<summary>{e["bench_summary"]}</summary>
+<p class="muted">{e["bench_lead"]}</p>
+<p class="muted">{e["unit_id"]}: <code id="bench-unit-id">{unit}</code></p>
+<p class="muted">{e["bench_ssid"]}: <code id="bench-ssid">{ssid_html}</code></p>
+<p class="muted">{e["bench_deveui"]}: <code id="bench-deveui">{eui_html}</code></p>
+<button type="button" id="bench-new">{e["bench_new"]}</button>
+<button type="button" id="bench-reset"{reset_hidden}>{e["bench_reset"]}</button>
+<p class="muted" id="bench-note"></p>
+</details>
 </main>
 <script type="application/json" id="copy">{copy_json}</script>
 <script>{script}</script>
@@ -1231,10 +1321,43 @@ class PortalHandler(BaseHTTPRequestHandler):
             self._json(200, _networks_view(self.server.networks_source()))
         elif name == "state":
             self._json(200, state_view())
+        elif name == "identity":
+            from utils.identity import identity_view
+
+            self._json(200, identity_view())
         elif name == "rescan":
             self._rescan()
+        elif name == "bench_id":
+            self._bench_change("new")
+        elif name == "bench_id_reset":
+            self._bench_change("reset")
         else:
             self._join()
+
+    def _bench_change(self, action: str) -> None:
+        ok, _body = self._read_json()
+        if not ok:
+            self._json(413, {"ok": False, "error": "try_again"})
+            return
+        from utils.identity import apply_new_bench_unit_id, reset_unit_id_to_hardware
+
+        try:
+            view = apply_new_bench_unit_id() if action == "new" else reset_unit_id_to_hardware()
+        except Exception:  # noqa: BLE001 — the page must still answer
+            logger.exception("bench unit id change failed")
+            self._json(500, {"ok": False, "error": "try_again"})
+            return
+        clear_page_cache()
+        if view.get("ok"):
+            try:
+                from utils import join_service
+
+                join_service.request_open_setup()
+            except Exception:  # noqa: BLE001 — the page still shows the new id
+                pass
+            self._json(200, view)
+        else:
+            self._json(409, view)
 
     def _rescan(self) -> None:
         ok, _body = self._read_json()

@@ -55,7 +55,7 @@ hotspot error when the AP did not come up. The setup network is open
 ## Setup-network label
 
 Print the setup-network label on the bench computer, from the Pi serial,
-before the unit ships. The installer scans it to join **BlueSignal Setup**.
+before the unit ships. The installer scans it to join **BlueSignal Setup XXXX**.
 
 ```bash
 python3 scripts/make-unit-label.py <pi-serial> --out-dir ./labels
@@ -63,8 +63,8 @@ python3 scripts/make-unit-label.py <pi-serial> --out-dir ./labels
 
 The serial is the `Serial` line in `/proc/cpuinfo` (16 hex digits). The
 script writes `<hostname>-setup-label.svg` and `<hostname>-setup-label.pdf`
-(for example `wqm1-4fd8-setup-label.pdf`): **BlueSignal Setup**, "No
-password", and a Wi-Fi QR code (`WIFI:T:nopass;S:BlueSignal Setup;;`).
+(for example `wqm1-4fd8-setup-label.pdf`): **BlueSignal Setup 4FD8**, "No
+password", and a Wi-Fi QR code (`WIFI:T:nopass;S:BlueSignal Setup 4FD8;;`).
 
 It prints the two file paths and nothing else. Do not run it on a field
 unit as part of boot. Details for the installer are in

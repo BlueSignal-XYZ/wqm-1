@@ -58,7 +58,7 @@ from service_window.health import (
 )
 from utils import join
 from utils.cardmove import card_status_payload, confirm_binding
-from utils.identity import ap_name, cloud_claim_url, host_name, mdns_name
+from utils.identity import SETUP_SSID, ap_name, cloud_claim_url, host_name, mdns_name
 from utils.netctl import forget_saved_wifi
 from utils.wifi_setup import (
     HIDDEN_NOTE,
@@ -199,7 +199,7 @@ def _ap_ssid() -> str:
     try:
         return ap_name()
     except Exception:  # noqa: BLE001 — the landing note still has to render
-        return "BlueSignal Setup"
+        return SETUP_SSID
 
 
 def _live_probe_rows() -> list[dict[str, str]]:

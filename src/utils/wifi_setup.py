@@ -18,6 +18,8 @@ import http.client
 import re
 from typing import Any
 
+from utils.identity import ap_name
+
 # Below this, a unit left in a closet will drop the link after the installer
 # leaves. -70 dBm is the line the setup page warns on.
 WEAK_RSSI_DBM = -70
@@ -80,9 +82,7 @@ _DBM_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*dBm", re.IGNORECASE)
 
 def cell_data_note(ssid: str | None) -> str:
     """The landing-page sentence. The setup network's name when none is given."""
-    from utils.identity import SETUP_SSID
-
-    name = (ssid or "").strip() or SETUP_SSID
+    name = (ssid or "").strip() or ap_name()
     return CELL_DATA_NOTE.format(ssid=name)
 
 

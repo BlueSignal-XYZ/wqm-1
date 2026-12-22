@@ -27,7 +27,7 @@ All of these, on this bench board, with this card, this phone, and this
 Cloud account:
 
 1. Raspberry Pi Imager writes the card and says **Write Successful**.
-2. The open network **BlueSignal Setup** appears within 10 minutes of
+2. The open network **BlueSignal Setup XXXX** (last 4 of the Unit ID) appears within 10 minutes of
    first power.
 3. The phone opens `http://192.168.4.1/setup/` (captive portal or typed).
 4. Join of a 2.4 GHz WPA2 network succeeds: setup network gone, phone
@@ -69,7 +69,7 @@ landed. Confirm the card label after the write.
 
 **Expected:** Imager ejects the card. Optional: remount and
 `cat /Volumes/bootfs/wqm1-card.txt` shows firmware version, commit, and
-**BlueSignal Setup**.
+**BlueSignal Setup XXXX** (last 4 of Unit ID).
 
 **Failed write / Verifying interrupted:** throw the card away for this
 bench. Write a second card. Do not boot a half-written image.
@@ -82,7 +82,7 @@ boot. Use the table in [flash-a-card.md](flash-a-card.md) §1.
 1. Card into the Pi on the HAT. Power from 24 V or from the Pi's own
    port, not both.
 2. Wait up to 10 minutes on a Zero W (grow, keys, firmware on one core).
-3. On the phone, join the open network **BlueSignal Setup**. No password.
+3. On the phone, join the open network **BlueSignal Setup XXXX**. No password.
    Turn **mobile data off**. iPhone: **Use Without Internet**. Android:
    **Stay connected**.
 
@@ -272,21 +272,21 @@ agent start.
 - [ ] Cloud shows this serial claimed on **this** account.
 - [ ] At least one reading (or a journal reason if a probe is absent).
 - [ ] No `power: undervoltage seen`.
-- [ ] Owner has the box QR and knows **BlueSignal Setup** is first
+- [ ] Owner has the box QR and knows **BlueSignal Setup XXXX** is first
       install, not daily use.
 - [ ] No OTA target was set.
 
 SSID or password change **after** a successful join: the 5-minute
 Wi-Fi retry only runs while the setup hotspot is still up. A
 commissioned unit on a dead station stays there until a **power
-cycle**, which raises **BlueSignal Setup** if the saved network will
+cycle**, which raises **BlueSignal Setup XXXX** if the saved network will
 not come up. Then join the new network from the phone. No reflash.
 
 ## What only this bench can prove
 
 Software tests do not replace these:
 
-- The real radio raises **BlueSignal Setup** on this HAT and this Pi.
+- The real radio raises **BlueSignal Setup XXXX** on this HAT and this Pi.
 - This phone's captive portal opens `http://192.168.4.1/setup/`.
 - This site's 2.4 GHz AP accepts the unit and hands a lease.
 - BlueSignal HTTPS from this network, with this clock.

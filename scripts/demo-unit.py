@@ -16,8 +16,8 @@ does at a well head:
 
 * its identity came from the bench card (serial, DevEUI),
   so the wizard is the short, carded one: probes → join the owner's Wi-Fi;
-* no known network is in range, so its open setup network ``BlueSignal Setup``
-  is up;
+* no known network is in range, so its open setup network
+  ``BlueSignal Setup XXXX`` (last 4 of this unit's id) is up;
 * the bench network ``BlueSignal-Shop`` is still saved from the shop;
 * the homeowner's network ``Smith-Home`` is in range (password printed below).
 

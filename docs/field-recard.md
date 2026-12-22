@@ -104,9 +104,10 @@ Put the card in the unit's Pi, the one on the HAT, and power on. Within
 two minutes the unit joins the saved network by itself. Check, in order:
 
 1. ops → Units, or Cloud: the unit's last check-in moves.
-2. If not: the open setup network **BlueSignal Setup** comes up (firmware
-   with install plan §5; older firmware names it after the label,
-   `WQM1-0001`). Join it from a phone. The page that opens is the Wi-Fi
+2. If not: the open setup network **BlueSignal Setup XXXX** comes up
+   (last 4 of the Unit ID; older firmware used a shared **BlueSignal
+   Setup** or named it after the label, `WQM1-0001`). Join it from a phone.
+   The page that opens is the Wi-Fi
    page, with no PIN and no password. Pick the network and tap Connect; the join now scans
    before connecting.
 3. If you need to leave: the unit retries the saved network every five

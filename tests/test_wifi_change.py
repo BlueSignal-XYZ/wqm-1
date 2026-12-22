@@ -9,7 +9,7 @@ import pytest
 
 from tests.test_netctl import FakeNm, _clock
 from utils import join_service, netctl, wifi_change
-from utils.identity import SETUP_SSID
+from utils.identity import SETUP_SSID, ap_name
 from utils.wifi_change import WIFI_SETUP_HOLD_S
 
 
@@ -45,7 +45,7 @@ def test_request_does_not_drop_the_station(nm: FakeNm) -> None:
     before = list(nm.calls)
     planned = wifi_change.request_wifi_setup()
     assert planned["openSetup"] is True
-    assert planned["ssid"] == SETUP_SSID
+    assert planned["ssid"] == ap_name()
     assert planned["holdS"] == WIFI_SETUP_HOLD_S
     extra = nm.calls[len(before) :]
     assert not any(c[:2] == ["device", "disconnect"] for c in extra)
@@ -246,7 +246,7 @@ def test_resume_restarts_watch_for_an_open_window(monkeypatch, nm: FakeNm) -> No
     started: list[bool] = []
     monkeypatch.setattr(wifi_change, "_ensure_watch", lambda: started.append(True))
     resumed = wifi_change.resume_wifi_setup(radio=True)
-    assert resumed == {"ok": True, "resumed": True, "ssid": SETUP_SSID}
+    assert resumed == {"ok": True, "resumed": True, "ssid": ap_name()}
     assert started == [True]
 
 
@@ -258,7 +258,7 @@ def test_begin_uses_the_root_join_helper(monkeypatch, nm: FakeNm) -> None:
     monkeypatch.setattr(
         join_service,
         "request_open_setup",
-        lambda: opened.append({"ok": True}) or {"ok": True, "ssid": SETUP_SSID},
+        lambda: opened.append({"ok": True}) or {"ok": True, "ssid": ap_name()},
     )
     wifi_change.request_wifi_setup()
     wifi_change.mark_acked()

@@ -386,13 +386,15 @@ class TestAccessPoint:
         import os
         from pathlib import Path
 
+        from utils.identity import ap_name
         from utils.netctl import ap_credentials, start_ap
 
         ssid, passphrase = ap_credentials()
-        assert (ssid, passphrase) == ("BlueSignal Setup", None)
+        assert (ssid, passphrase) == (ap_name(), None)
+        assert passphrase is None
         assert start_ap(ssid, passphrase)["ok"] is True
         conf = _conf(Path(os.environ["WQM1_HOSTAPD_CONF"]).read_text())
-        assert conf["ssid"] == "BlueSignal Setup"
+        assert conf["ssid"] == ap_name()
         assert "wpa" not in conf and "wpa_passphrase" not in conf
 
     def test_a_failed_join_brings_the_open_network_back(self, nm):
@@ -1107,7 +1109,9 @@ class TestApFallbackScript:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         # A bench card that still carries ap_passphrase does not close it.
-        assert mod.resolve_credentials() == ("BlueSignal Setup", None)
+        ssid, password = mod.resolve_credentials()
+        assert password is None
+        assert ssid == identity.ap_name("WQM-10001")
 
     def test_unit_file_runs_after_networkmanager_as_a_oneshot(self):
         from pathlib import Path

@@ -37,6 +37,9 @@ def setup_network(src: Path) -> str:
     finally:
         sys.path.pop(0)
     shared = getattr(identity, "SETUP_SSID", None)
+    sample = identity.ap_name("BS-WQM1-00004b2d47fe")
+    if shared and sample != shared:
+        return f"{shared} XXXX (last 4 of Unit ID), no password"
     if shared:
         return f"{shared}, no password"
     # Before install plan §5: one name per unit, with a per-unit password.

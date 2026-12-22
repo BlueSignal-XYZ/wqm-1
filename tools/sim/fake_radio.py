@@ -78,7 +78,22 @@ def _blank() -> dict[str, Any]:
         "rescans": 0,
         "dhcp_pid": None,
         "ap_dnsmasq_pid": None,
+        "ap_ssid": None,
     }
+
+
+def ap_ssid_from_hostapd() -> str:
+    """The SSID hostapd was told to beacon, from the conf netctl wrote."""
+    path = os.environ.get("WQM1_HOSTAPD_CONF")
+    if not path:
+        return "BlueSignal Setup"
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            if line.startswith("ssid="):
+                return line.split("=", 1)[1]
+    except OSError:
+        pass
+    return "BlueSignal Setup"
 
 
 @contextlib.contextmanager
@@ -412,16 +427,19 @@ def systemctl(args: list[str]) -> tuple[int, str, str]:
     action = next((a for a in args if not a.startswith("-")), "")
     unit = _unit(args)
     if action in ("start", "restart") and unit == "wqm1-setup-hostapd.service":
+        ssid = ap_ssid_from_hostapd()
         with radio() as s:
             drop_station(s)
             s["mode"] = "ap"
+            s["ap_ssid"] = ssid
             plug(AP_BRIDGE)
-        log("hostapd: BlueSignal Setup beaconing")
+        log(f"hostapd: {ssid} beaconing")
         return 0, "", ""
     if action == "stop" and unit == "wqm1-setup-hostapd.service":
         with radio() as s:
             if s["mode"] == "ap":
                 s["mode"] = "off"
+                s["ap_ssid"] = None
                 plug(None)
         log("hostapd: stopped")
         return 0, "", ""
@@ -468,7 +486,9 @@ def hostapd_cli(args: list[str]) -> tuple[int, str, str]:
     if not up:
         return 1, "", HOSTAPD_DOWN
     if args and args[-1] == "status":
-        return 0, "state=ENABLED\nssid[0]=BlueSignal Setup\nchannel=6", ""
+        with radio() as s:
+            ssid = s.get("ap_ssid") or ap_ssid_from_hostapd()
+        return 0, f"state=ENABLED\nssid[0]={ssid}\nchannel=6", ""
     return 0, "", ""
 
 

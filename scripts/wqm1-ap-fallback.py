@@ -16,9 +16,10 @@ stays up for a unit already on the site LAN. At a well head with no Wi-Fi,
 or with a card flashed for a network that does not exist here, the hotspot
 is how the phone reaches the unit.
 
-The setup network is ``BlueSignal Setup`` on every unit, and it is open
-(install plan §5, ``utils.netctl.ap_credentials``). The page on it sets
-only the unit's Wi-Fi; nothing else on the unit answers there.
+The setup network is ``BlueSignal Setup XXXX`` (last 4 hex of the derived
+Unit ID / Pi serial), and it is open (``utils.netctl.ap_credentials``).
+The page on it sets only the unit's Wi-Fi; nothing else on the unit answers
+there.
 """
 
 from __future__ import annotations

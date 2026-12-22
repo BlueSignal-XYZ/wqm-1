@@ -65,7 +65,9 @@ def _fake_tree(tmp_path: Path, *, shared_ssid: bool, version: str = "9.9.9") -> 
     if shared_ssid:
         body = (
             'SETUP_SSID = "BlueSignal Setup"\n\n'
-            "def ap_name(device_id=None):\n    return SETUP_SSID\n"
+            "def ap_name(device_id=None):\n"
+            "    tag = (device_id or '')[-4:].upper()\n"
+            '    return f"{SETUP_SSID} {tag}" if tag else SETUP_SSID\n'
         )
     else:
         body = 'def ap_name(device_id=None):\n    return f"WQM1-{device_id[-4:].upper()}"\n'
@@ -87,7 +89,7 @@ def _label(tree: Path, arch: str, *extra: str) -> str:
 
 def test_label_names_the_open_setup_network_from_the_firmware(tmp_path):
     text = _label(_fake_tree(tmp_path, shared_ssid=True), "armhf")
-    assert "Setup network: BlueSignal Setup, no password\n" in text
+    assert "Setup network: BlueSignal Setup XXXX (last 4 of Unit ID), no password\n" in text
     assert "Firmware: 9.9.9, commit 0123456\n" in text
 
 

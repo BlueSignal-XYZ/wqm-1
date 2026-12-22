@@ -17,7 +17,8 @@ What is real and what is faked is in ``tools/sim/README.md``. In one line:
 the radio is faked (``fake_radio.py``), everything from the address up is
 real, and the code under test (``utils.netctl``, ``utils.join``,
 ``utils.join_service``, ``utils.captive_portal``) is the shipped code,
-unpatched apart from the two seams in ``unit.py``.
+unpatched apart from the seams in ``unit.py`` (radio bands, systemd
+directory, fake cpuinfo so the hotspot is ``BlueSignal Setup 47FE``).
 
 No real network is touched: the unit's only route is the simulated router,
 whose DNS answers BlueSignal's API name with itself and a simulated CA the
@@ -67,6 +68,10 @@ FAKE_TOOLS = (
 HOME_SSID = "PondHouse-Sim"
 HOME_PSK = "sim-pass-1234"  # nosec B105 - simulated network, not a credential
 WRONG_PSK = "sim-pass-9999"  # nosec B105 - deliberately wrong, simulated
+# Pi serial the simulated unit reads as /proc/cpuinfo. Derived Unit ID
+# BS-WQM1-00004b2d47fe → setup SSID ``BlueSignal Setup 47FE``.
+SIM_PI_SERIAL = "100000004b2d47fe"
+SIM_SETUP_SSID = "BlueSignal Setup 47FE"
 
 
 def api_host() -> str:
@@ -536,6 +541,8 @@ def prepare_unit(sim: Path, sc: Scenario) -> None:
             (sim / stale).unlink()
     (sim / "world.json").write_text(json.dumps(world_for(sc)))
     os.chmod(sim / "world.json", 0o644)
+    (sim / "cpuinfo").write_text(f"processor\t: 0\nSerial\t\t: {SIM_PI_SERIAL}\n", encoding="utf-8")
+    os.chmod(sim / "cpuinfo", 0o644)
     if sh("id", "-u", SIM_USER, check=False).strip() == "":
         sh("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", SIM_USER)
     # setup.sh hands the state directory to the install user; the join
@@ -642,7 +649,7 @@ def stop_radio(sim: Path) -> None:
 
 
 def phone_join_hotspot(sim: Path) -> dict[str, Any] | None:
-    """The phone joins "BlueSignal Setup" and asks for an address."""
+    """The phone joins this unit's ``BlueSignal Setup XXXX`` and asks for an address."""
     with contextlib.suppress(OSError):
         (sim / "lease-p0.json").unlink()
     sh("ip", "addr", "flush", "dev", "p0", ns=PHONE, check=False)
@@ -849,6 +856,30 @@ def attempt(
     r.check("page is there to retry", code == 200, str(code))
 
 
+def check_per_unit_ssid(sim: Path, r: Result) -> None:
+    """The hotspot must beacon this unit's SSID, not a shared BlueSignal Setup."""
+    expected = SIM_SETUP_SSID
+    conf = ""
+    with contextlib.suppress(OSError):
+        conf = (sim / "run" / "hostapd.conf").read_text(encoding="utf-8")
+    conf_ssid = ""
+    for line in conf.splitlines():
+        if line.startswith("ssid="):
+            conf_ssid = line.split("=", 1)[1]
+            break
+    radio_ssid = str(radio_state(sim).get("ap_ssid") or "")
+    r.check(
+        "hotspot SSID is unique per unit (BlueSignal Setup 47FE)",
+        conf_ssid == expected and radio_ssid == expected,
+        f"conf={conf_ssid!r} radio={radio_ssid!r}",
+    )
+    r.check(
+        "per-unit SSID stays within 32 octets",
+        0 < len(expected.encode("utf-8")) <= 32,
+        expected,
+    )
+
+
 def run(sim: Path, sc: Scenario, host: str) -> Result:
     r = Result(sc)
     build_network(sim)
@@ -859,6 +890,9 @@ def run(sim: Path, sc: Scenario, host: str) -> Result:
         procs += start_unit(sim, sc)
         ok, detail = wait_portal_after_lease(sim)
         if not r.check("setup page is listening on the hotspot", ok, detail):
+            return r
+        check_per_unit_ssid(sim, r)
+        if not r.passed:
             return r
         attempt(
             sim,

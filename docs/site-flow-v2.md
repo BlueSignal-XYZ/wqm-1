@@ -14,8 +14,10 @@ Raspberry Pi 4 and Raspberry Pi Zero 2 W take the same `wqm1-pi-zero` card
 image. Flash it with Raspberry Pi Imager, **Use custom**, and **No** to
 OS customisation ([flash-a-card.md](flash-a-card.md)). Then:
 
-1. Join the open network **BlueSignal Setup** (install plan §5: the same
-   name on every unit, no password). It is not a per-unit SSID.
+1. Join the open network **BlueSignal Setup XXXX** (last 4 of the Unit
+   ID / Pi serial, no password). Two units at the same site do not share
+   a name. Falls back to **BlueSignal Setup** only if the board has no
+   serial.
 2. The Wi-Fi page **opens by itself** (captive portal, port 80). No
    address, no password, no PIN, **no QR**, no Cloud button. That screen
    has one job: pick the home Wi-Fi, paste or type the password, tap
