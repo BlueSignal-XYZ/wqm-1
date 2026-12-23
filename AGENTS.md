@@ -61,12 +61,12 @@ CI (`.github/workflows/ci.yml`) runs ruff, the tests, and the signing checks. `r
 - **No over-the-air release reaches a field unit until a board passes the bench test and the Captain approves it.** An agent never targets, publishes or yanks a release; the hold switch and the rollback image are in `docs/ota-hold.md`.
 - Never write to a live device, its config or its record in Cloud. The live unit `BS-WQM1-0000a92e4e7d` is grandfathered; nothing may change its path.
 - Never commit a key. The OTA private key exists only as the `OTA_SIGNING_KEY` Actions secret.
-- Wording in docs and the README follows the marketplace `AGENTS.md`: the WQM-1 is "designed to connect with" water-from-air and rainwater systems, never "controls" or "integrates"; no safe/potable claims; no UL/ETL/NSF/FCC claim for our own unit; never the factory supplier's name.
+- Wording in docs and the README follows the marketplace `AGENTS.md`: the WQM-1 is "designed to connect with" water-from-air and rainwater systems. The WQM-1 load-control claim may say only "designed to control" or "built to control", and only when the same line carries "installed by a licensed electrician". Never bare "controls", "integrates", "integrated with" or "closed-loop". Also banned: tested/proven control claims, direct 120/240 V switching (onboard relays are dry contacts), amp or HP figures beyond the manual's resistive ratings, a customer switching a breaker today, the cloud in the actuation path, and scheduled or unattended breaker control. No safe/potable claims; no UL/ETL/NSF/FCC claim for our own unit; never the factory supplier's name.
 - Verify before claiming: call something "done" only with proof attached (test output, a log, a photo of the bench). Anything not checked is "unverified".
 
 ## AI staff
 
-The Captain (Jacques) runs a small AI staff: one Claude seat and a team of Grok bots. Every one of them follows this file, the rules above and the repo's `CLAUDE.md`. None of them merges, deploys, sends a message or moves money.
+The Captain (Jacques) runs OpenCode and a small AI staff of Grok bots. Every one of them follows this file and the rules above. None of them merges, deploys, sends a message or moves money.
 
 | Bot | Code | Owns | In these repos |
 |---|---|---|---|
@@ -77,27 +77,22 @@ The Captain (Jacques) runs a small AI staff: one Claude seat and a team of Grok 
 | Steve Jobs | MARKET | Marketing and customer experience. | Site pages, copy, product photos, the claims rules. |
 | AIR | — | Comms and message delivery: the voice coach for every agent. | Reads anything a person outside the team will see (page copy, email drafts, PR bodies) for plain, accurate wording. |
 | Jesse Livermore | — | The Captain's own trading strategy. | **No role here.** Never touches company money, Stripe, the cap table or the WaterQuality.Trading market. WQT credits are not his. |
-| Claude | — | Plans and reviews code. | For every code change: writes the plan before it is built and reviews the PR before the Captain merges. Takes over only when a bot has failed twice. |
 
 How they work together:
 
-1. **For code, Claude plans and Grok builds.** This applies to code changes only; funding, sales, support and marketing work stays in each bot's own lane. Any code change bigger than a copy edit starts as a plan from Claude: the files to touch, the tests that prove it, what "done" looks like, and the traps to avoid. The plan goes in the PR description or `docs/`. The owning bot builds against it.
-2. **Claude reviews every Grok PR before the Captain merges.** The review checks the change against the plan and the tests against the code, and says what was not verified.
-3. **Two failures go back to Claude.** When a bot's fix has failed twice, it stops and hands the problem back with what it tried.
+1. **For code, OpenCode and Grok share the workflow.** This applies to code changes only; funding, sales, support and marketing work stays in each bot's own lane. Any code change bigger than a copy edit starts with a plan in the PR description or `docs/`: the files to touch, the tests that prove it, what "done" looks like, and the traps to avoid. The owning agent builds against it.
+2. **The Captain reviews every PR before it merges.** No agent reviews its own PR. The review checks the change against the plan and the tests against the code, and says what was not verified.
+3. **Two failures go to the Captain.** When an agent's fix has failed twice, it stops and hands the problem back with what it tried.
 4. **Nobody reviews their own PR.**
 5. **Field failures go into the repo, not chat.** A test, a runbook line, or both, so the next agent does not relearn it.
 6. **AIR before anything leaves the team.** Customer-facing words go past AIR, then the Captain.
 
-The handoff runs on GitHub labels (`.github/workflows/claude-handoff.yml`), so the Captain only talks to Grok:
+## GitHub workflow
 
-1. Grok opens an issue describing the change and adds the label `needs-plan`.
-2. Claude posts a comment starting `## Plan` and swaps the label to `plan-ready`.
-3. Grok builds on a branch and opens a PR whose body says `Plan: #<issue>`. Then it adds the label `needs-review`.
-4. Claude posts a comment starting `## Review` that ends with `Verdict: ready for the Captain` or `Verdict: changes needed`. It swaps the label to `review-passed` or `changes-requested`.
-5. On `changes-requested`, Grok fixes and adds `needs-review` again. After a second `changes-requested`, Grok stops, labels the PR `needs-captain` and tells the Captain.
-6. On `review-passed`, Grok tells the Captain the PR is ready. The Captain merges.
-
-To ask Claude a one-off question on any issue or PR, comment `@claude` (`.github/workflows/claude.yml`).
+- **OpenCode is authorised to push feature branches and open PRs under the `jacquesdjean` GitHub session.** It never merges, deploys, publishes, deletes production data, or sends external messages without the Captain's explicit OK.
+- Grok bots push only to `grok/<lane>-<topic>` branches. Nobody pushes to `master`.
+- Open a PR with a clear description of what changed, the tests that prove it, and anything not verified. Use `needs-captain` when a decision belongs to the Captain; otherwise the Captain reviews and merges.
+- Do not use retired AI-handoff labels, tags, or workflow files. OpenCode and Grok work directly through issues and PRs.
 
 ## How to finish
 
