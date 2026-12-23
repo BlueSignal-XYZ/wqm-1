@@ -17,7 +17,9 @@ bootstrap), `marketplace/docs/operations/device-reflash-runbook.md`
 
 §1 below is the older "flash Raspberry Pi OS and run `setup.sh`" path. A
 card already built by **Actions → Card image** uses
-[`flash-and-verify.md`](flash-and-verify.md) instead.
+[`flash-and-verify.md`](flash-and-verify.md) instead. The current card flow
+is captive handoff → **Copy Cloud link** → Cloud **Add Device**; sections
+1.4–1.5 below describe the older manual claim/key-paste path.
 
 **Fill in before you go:**
 
@@ -94,12 +96,14 @@ tools, not at the well.
 They are not retrievable afterwards.** Losing them means unclaiming and
 re-claiming.
 
-Easiest path: `cloud.bluesignal.xyz/cloud/commissioning/new` → the Scan step.
-The camera is a fast path, never a gate — units without a QR sticker (the first
-production run) drop through to manual device-id entry, and an unknown device is
-claimed right there. It reveals the ingest key once, with copy-to-clipboard.
-Command-line alternative: `marketplace/scripts/commission-device.cjs
---pi-serial <16hex> …` (dry-run first, then `--commit`).
+Easiest path for a card image: [`flash-and-verify.md`](flash-and-verify.md)
+— the unit registers itself and appears in Cloud **Add Device** (with a
+manual Unit ID fallback). For the older manual install, open
+`cloud.bluesignal.xyz/cloud/commissioning/new`, enter the Unit ID, and add
+it; the unit still registers itself. No installer key paste is needed on
+the current path. Command-line alternative:
+`marketplace/scripts/commission-device.cjs --pi-serial <16hex> …`
+(dry-run first, then `--commit`).
 
 Capture and store all three before closing the page:
 
@@ -117,11 +121,11 @@ unit serves only the wizard:
 `welcome → identity → sensors → network → cloud → done`
 
 On the bench do **identity** (screenshot the QR for your install
-records) and **cloud** (paste `api_key`; add `app_key`/`join_eui` if this site
-uses LoRa — the wizard verifies the key against the cloud there and then rather
-than letting a typo surface as a unit that just never appears). Leave
-**network**, **sensors** and **done** for site, where the readings and the signal
-are real.
+records). On a current card the unit registers itself once it has a
+link, and Cloud delivers the LoRaWAN credentials on its next register,
+heartbeat, or command poll — no key paste. The wizard's **cloud** key
+field is a legacy bench/dev override only. Leave **network**, **sensors**
+and **done** for site, where the readings and the signal are real.
 
 ### 1.6 Prove one reading lands before you drive
 
@@ -260,22 +264,21 @@ item A.5 of [`manual-errata-revD9.md`](manual-errata-revD9.md); the Rev H brief
 itself is not in this branch. If the customer reads that page, correct it in
 person.
 
-**T4 — the version label lags the features.** The tree is `2.1.0`, while
-`getting-started.md` labels the first-boot wizard and RS485 support "v2.2+" /
-"v2.3+". Those features are present at 2.1.0; the doc's version tags describe a
-roadmap that was never cut. Read the feature list, not the label — and nothing
-needs fixing on the unit.
+**T4 — version labels.** `VERSION` and `pyproject.toml` are `2.4.0`.
+`getting-started.md` still labels some features "v2.2+" / "v2.3+" as
+roadmap labels that were never cut. Read the feature list, not the label —
+and nothing needs fixing on the unit.
 
 **T5 — relay automation ships inert and should stay that way.** `manual.override:
 true` in `config/policies.yaml` holds all four relays off regardless of rules. The
 rules in `config.yaml.example` are editable examples, not fixed functions. Enable
 only after the driving probes are seated, reading in range, and calibrated.
 
-**T6 — Wi-Fi can only be set when the card is flashed.** The Service Window is
-served over that network, so there is no way to join a new network from the
-device's own UI. If the site's SSID isn't known at flash time, bring a phone
-hotspot with the same SSID/password you flashed, or bring a laptop and a spare
-card.
+**T6 — Wi-Fi can be changed after install.** A commissioned unit can be
+sent a Cloud `wifi_setup` command: it opens **BlueSignal Setup XXXX** for
+10 minutes, you join it and enter the new site network. A unit with no
+saved working network also raises **BlueSignal Setup XXXX** by itself. No
+reflash is needed.
 
 **T7 — GPS baud, and the port the console steals.** The default is now 38400,
 matching the module fitted on every WQM-1; it was 9600, and a mismatch inits

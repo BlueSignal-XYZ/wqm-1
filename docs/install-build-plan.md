@@ -1,5 +1,10 @@
 # Install v3: firmware build plan
 
+> **Historical plan (2026-10-24).** Current commissioning flow lives in
+> [site-flow-v2.md](site-flow-v2.md) and [flash-a-card.md](flash-a-card.md).
+> The single `BlueSignal Setup` SSID in §5 was superseded by per-unit
+> `BlueSignal Setup XXXX` (#213).
+
 #155 is based on master; #159 (review fixes) and #153 (with #157, no PIN anywhere, bench SSH tunnel) have merged.
 
 **Status:** plan, 2026-10-24. Written by Claude for Grok under the `AGENTS.md`

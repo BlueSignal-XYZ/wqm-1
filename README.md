@@ -112,7 +112,7 @@ wqm-1/
 │   ├── control/           # Relays, LEDs, automation rules
 │   ├── integrations/      # Talks TO customer-owned systems (Eaton AbleEdge smart breaker)
 │   ├── storage/           # SQLite buffer + migrations
-│   ├── service_window/    # Flask UI: first-boot wizard, calibration, diagnostics
+│   ├── service_window/    # Flask UI: bench setup, calibration, diagnostics
 │   ├── ota/               # Signed over-the-air update agent
 │   ├── diagnostics/       # Plain-language health explanations
 │   ├── calibration/       # Sensor calibration
@@ -546,11 +546,12 @@ matching policy from `config/policies.yaml`.
 
 #### Service Window (web UI)
 
-A Flask UI on port `8080` exposes calibration, relay control,
-LoRaWAN AppKey configuration, sensor data, and diagnostics. While the
-setup hotspot is up, the same setup page is also served on port 80 at
-`http://192.168.4.1/setup/` so a phone's captive-portal sheet can open it.
-Port 80 closes when the unit joins the site network.
+A Flask UI on port `8080` exposes bench setup, calibration, relay control,
+sensor data, and diagnostics. While the setup hotspot is up, the port-80
+Wi-Fi page (`http://192.168.4.1/setup/`) is served by
+`utils.captive_portal`, nothing is proxied to 8080, and port 80 closes when
+the unit joins the site network. The installer path is that page; LoRaWAN
+credentials arrive from Cloud after registration (no `/lora` key paste).
 
 ```bash
 sudo systemctl status bluesignal-service-window
@@ -563,11 +564,11 @@ tunnel from your machine and use `localhost`:
 ```
 ssh -L 8080:127.0.0.1:8080 pi@<pi-ip>
 
-http://localhost:8080/                   # dashboard (or the first-boot wizard)
-http://localhost:8080/setup/             # first-boot wizard, if not yet completed
+http://localhost:8080/                   # dashboard (or bench setup)
+http://localhost:8080/setup/             # bench setup page, if not yet completed
 http://localhost:8080/sensors/           # live sensor readings
 http://localhost:8080/sensors/data.json  # raw JSON
-http://localhost:8080/lora/              # set AppKey, view join state
+http://localhost:8080/lora/              # bench LoRa status / manual AppKey fallback
 http://localhost:8080/relays/            # manual relay control
 http://localhost:8080/calibration/       # pH/TDS/turbidity calibration
 http://localhost:8080/rs485/             # add and address RS485 digital probes

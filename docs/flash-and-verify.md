@@ -8,8 +8,8 @@ The older "flash Raspberry Pi OS and run `setup.sh`" path is
 Imager customisation on a card image writes Wi-Fi over the setup network.
 
 Writing the card is [flash-a-card.md](flash-a-card.md). This page is what
-to prove after that, before you leave the site. The Saturday 7 Nov 2026
-bench script (expected result and recovery at each step) is
+to prove after that, before you leave the site. The bench script with
+expected result and recovery at each step is
 [bench-flash-go-no-go.md](bench-flash-go-no-go.md).
 
 The WQM-1 is designed to connect with water-from-air and rainwater
@@ -68,7 +68,7 @@ If the network is missing after 10 minutes, power off, read
 A join is success only when `wlan0` is on that SSID, has a real IPv4
 lease (not `169.254.x`), and the unit reached BlueSignal over HTTPS.
 
-## 4. Claim and first reading
+## 4. Add Device and first reading
 
 1. On the post-Connect sheet, **Copy Cloud link**. On
    the home Wi-Fi, paste the copied URL in the browser and tap **Add
@@ -85,7 +85,7 @@ lease (not `169.254.x`), and the unit reached BlueSignal over HTTPS.
 
 | Line | Meaning |
 |---|---|
-| `station: ok <ip>` | The unit joined the site Wi-Fi. Cloud claim or the ingest URL is the next check. |
+| `station: ok <ip>` | The unit joined the site Wi-Fi. Cloud Add Device or the ingest URL is the next check. |
 | `station: fail: …` | The last join did not hold. `join_1:` gives the reason and NetworkManager's own words. Repeat §3. |
 | `hotspot: up` | Still on the setup network. Join did not finish. |
 | `hotspot: down` | On neither network. The unit raises the setup network again within a few minutes by itself; if it never does, send `wqm1-status.txt` and `wqm1-apfail.txt`. |
@@ -99,10 +99,10 @@ must not stop that line.
 ## 5. Before you leave
 
 - [ ] Setup network is gone; the unit is on the site Wi-Fi.
-- [ ] Cloud shows the unit claimed and at least one reading.
+- [ ] Cloud shows the unit added and at least one reading.
 - [ ] No `power: undervoltage seen` on `wqm1-status.txt`.
-- [ ] The owner has the claim QR and knows the setup network is only for
-      first install, not daily use.
+- [ ] The owner knows the unit is on their Cloud account and that the
+      setup network is only for first install, not daily use.
 
 OTA stays on hold. Do not target this unit with a firmware release
 until a board has passed the bench test and the Captain has approved it
