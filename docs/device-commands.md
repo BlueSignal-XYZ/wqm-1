@@ -49,10 +49,9 @@ the same id is HTTP **409**; the unit treats 409 as already recorded
 ```
 
 `expiresAt` is Unix time in milliseconds **or** an ISO-8601 UTC string
-(`YYYY-MM-DDTHH:MM:SSZ`). Firmware accepts both. Marketplace #1479
-source was not readable from this token, so the server's actual type is
-unverified; the examples on this page and the earlier contract use
-epoch-ms. The unit rejects an expired command and still posts `result`.
+(`YYYY-MM-DDTHH:MM:SSZ`). Firmware accepts both. Cloud writes epoch-ms
+(`now + 10 minutes`). The unit rejects an expired command and still posts
+`result`.
 
 Allowed `type` values: `ph_calibrate`, `rs485_config`, `wifi_setup`.
 Anything else is `rejected` with message `unknown type`. Extra fields,

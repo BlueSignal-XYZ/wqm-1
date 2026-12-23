@@ -108,9 +108,10 @@ sudo touch /var/lib/bluesignal/ota-check-now
   `/var/log/bluesignal/ota.log`; last outcome in
   `/var/lib/bluesignal/ota-state.json`.
 
-The self-test requires `bluesignal-wqm.service` active **and** a fresh sensor
-reading in SQLite within `ota_self_test_timeout_s` (600 s default). If either
-fails, the device rolls itself back — no cloud involvement needed.
+The self-test requires `bluesignal-wqm.service` active **and** either a fresh
+sensor reading in SQLite or a fresh supervisor liveness beat within
+`ota_self_test_timeout_s` (600 s default). If either fails, the device rolls
+itself back — no cloud involvement needed.
 
 ## 5. Rollback procedures
 
@@ -252,8 +253,9 @@ The design fails safe:
 - **Verification precedes any change.** Signature → manifest → tarball hash, in
   that order. A bundle that fails any of them never touches the running install.
 - **The self-test is the real gate.** After the symlink flips, the device
-  requires `bluesignal-wqm.service` active AND a fresh sensor reading in SQLite
-  within `ota_self_test_timeout_s`. Either failure flips `current` back,
+  requires `bluesignal-wqm.service` active AND either a fresh sensor reading
+  in SQLite or a fresh supervisor liveness beat within
+  `ota_self_test_timeout_s`. Either failure flips `current` back,
   restarts, and reports `rolled_back` — no cloud involvement.
 
 So a bad *release* is well handled. What is untested is the *agent* — the thing
