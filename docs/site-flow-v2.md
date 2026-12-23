@@ -113,8 +113,8 @@ and raise the setup hotspot instead. The setup join is stricter.
 ## Run it virtually
 
 ```bash
-python3 scripts/demo-unit.py --reset          # http://localhost:8080/setup/
-cloudflared tunnel --url http://localhost:8080   # public URL for a browser bot
+python3 scripts/demo-unit.py --reset          # http://localhost:8081/setup/
+cloudflared tunnel --url http://localhost:8081   # public URL for a browser bot
 ```
 
 The demo unit runs the real firmware and the real Service Window on the

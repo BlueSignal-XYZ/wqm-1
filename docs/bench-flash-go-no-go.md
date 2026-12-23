@@ -1,8 +1,8 @@
-# Saturday 7 Nov 2026 — flash, boot, join, claim
+# Bench flash, boot, join, Add Device
 
 A step-by-step bench script for one WQM-1. At the end of the day the
 owner has a card that boots, a phone that joined it, and a Cloud
-dashboard that shows the unit claimed with a first reading.
+dashboard that shows the unit added with a first reading.
 
 This page is the script. Expected result and recovery sit under each
 step. The firmware half is this repo. The Cloud dashboard is
@@ -32,7 +32,7 @@ Cloud account:
 3. The phone opens `http://192.168.4.1/setup/` (captive portal or typed).
 4. Join of a 2.4 GHz WPA2 network succeeds: setup network gone, phone
    back on the site Wi-Fi, Cloud reachable from the unit.
-5. Cloud claim from the signed-in dashboard succeeds for this serial.
+5. Cloud Add Device via the copied Copy Cloud link succeeds for this Unit ID.
 6. Cloud shows at least one reading (pH / TDS / turbidity / temperature
    as fitted). Journal has `Stored id=` and `All subsystems initialised`.
 
@@ -52,7 +52,7 @@ do not reflash unless the table says to.
 - A phone with mobile data that you can turn off.
 - A 2.4 GHz WPA2 network whose password you know. Not 5 GHz-only, not
   WPA3-only, not enterprise, not a sign-in page.
-- A BlueSignal Cloud account that can open Devices and Claim.
+- A BlueSignal Cloud account that can open Devices and Add Device.
 
 Firmware on the card is `VERSION` 2.4.0 plus whatever master has
 landed. Confirm the card label after the write.
@@ -142,8 +142,10 @@ normal WPA2 password network. Same card.
 
 1. Pick the 2.4 GHz WPA2 network. Type the password. Use **Show
    password**. A trailing space is stripped unless you tick the box.
-2. Tap **Connect**. The page shows "Connecting to …" and the setup
-   network **will drop**. That is expected.
+2. Tap **Connect**. The page shows **Connecting to …**, then the Unit ID
+   and **Copy Cloud link**. Copy the link now, before the setup network
+   drops. The sheet cannot open Cloud while the phone is on the setup
+   network.
 3. Wait. A failure brings the setup network back within five minutes,
    usually within one.
 
@@ -182,22 +184,23 @@ network, or ask the site to allow this unit without a sign-in page.
 Setup network comes back. Same card.
 
 **Power pulled mid-join:** on reboot, `ensure_reachable` raises
-**BlueSignal Setup** if the station is not up. The last join reads as
+**BlueSignal Setup XXXX** if the station is not up. The last join reads as
 `interrupted`. Join again. Same card.
 
-## 5. Claim on Cloud
+## 5. Add Device in Cloud
 
 1. Stay signed in at `https://cloud.bluesignal.xyz` on a network that
    has internet (the phone, once it has left the setup network, or the
    laptop).
-2. Scan the box-label QR, or open Claim and type the serial
-   `BS-WQM1-` + the last 12 hex of the Pi serial (from the card label
-   or the setup page).
-3. If Cloud asks for a claim code, type the code printed under the QR
-   on **this** unit's box. The firmware identity QR (`v`, `device_id`,
-   `pk`) does not carry a `claim_token`.
+2. Paste the copied **Copy Cloud link** in the browser. It opens
+   `https://cloud.bluesignal.xyz/cloud/commissioning/new?register=<Unit ID>`.
+3. Tap **Add Device**. If the link was missed, open Cloud → Add Device
+   and enter the Unit ID (from the setup page, the card label, or
+   `http://wqm1-xxxx.local:8080/status`).
 4. Wait. The unit POSTs `/v2/devices/register` itself (`device_id`,
-   `pk`, `fw`, `ts`, `sig`). You never paste an HTTP key.
+   `dev_eui`, `pk`, `fw`, `ts`, `sig`). You never paste an HTTP key.
+   Cloud mints the LoRaWAN credentials; the unit applies them on its next
+   register, heartbeat, or command poll — no `/lora` form.
 
 **Expected:** Cloud shows the unit on this account. Firmware register
 state is `registered` (or `pending` / `pending_identity` until the
@@ -210,27 +213,23 @@ GET `/v2/devices/<id>/commands/pending` with the same key.
 reflash. Wait, or move the unit onto a network that can reach
 `us-central1-waterquality-trading.cloudfunctions.net`.
 
-**403 `claim_token_required`:** the firmware QR is not a claim code.
-Use the box-label URL (`/claim/<serial>#t=…`) or type the printed
-code. Same card. If this account's Cloud still requires a token the
-box does not have, that is a Cloud/label mismatch — stop and do not
-guess a code.
+**Unit not in Add Device:** confirm the Unit ID matches the one on the
+setup page or `/status`, then enter it manually under **Don't see your
+unit? Enter Unit ID manually**. No QR or claim code is needed on this
+card flow.
 
 **409 already on another account:** ask that account to release the
 unit from the device page (`unclaimDevice`). Same card, same identity
 key. Do not reflash; a reflash mints a new Ed25519 key and Cloud
 returns `pk_conflict`, which the firmware **does not** retry.
 
-**Duplicate / reused claim code:** Cloud rejects it. Use this unit's
-own code. Same card.
-
-**New owner re-claim:** the previous account unclaims. Heartbeat 401
-clears the HTTP key and the unit re-registers the **same** `pk`. If
-someone reflashed first, you are in `pk_conflict` — restore the old
-identity seed or unclaim/re-register on Cloud. Firmware has no
+**New owner / re-register:** the previous account unclaims or transfers.
+Heartbeat 401 clears the HTTP key and the unit re-registers the **same**
+`pk`. If someone reflashed first, you are in `pk_conflict` — restore the
+old identity seed or unclaim/re-register on Cloud. Firmware has no
 production factory-reset route.
 
-**Reflash of an already-claimed unit:** new key, `pk_conflict`, stop.
+**Reflash of an already-registered unit:** new key, `pk_conflict`, stop.
 Recovery is on Cloud (release the old key / accept the new `pk`), not
 on the card. Do not keep rewriting the card hoping it will self-heal.
 
@@ -269,11 +268,11 @@ agent start.
 ## 7. Before you leave the bench
 
 - [ ] Setup network gone; unit on the site Wi-Fi.
-- [ ] Cloud shows this serial claimed on **this** account.
+- [ ] Cloud shows this Unit ID added on **this** account.
 - [ ] At least one reading (or a journal reason if a probe is absent).
 - [ ] No `power: undervoltage seen`.
-- [ ] Owner has the box QR and knows **BlueSignal Setup XXXX** is first
-      install, not daily use.
+- [ ] Owner knows the unit is on their Cloud account and that
+      **BlueSignal Setup XXXX** is first install, not daily use.
 - [ ] No OTA target was set.
 
 SSID or password change **after** a successful join: the 5-minute
@@ -290,8 +289,8 @@ Software tests do not replace these:
 - This phone's captive portal opens `http://192.168.4.1/setup/`.
 - This site's 2.4 GHz AP accepts the unit and hands a lease.
 - BlueSignal HTTPS from this network, with this clock.
-- Cloud claim for this serial on this account, including whether a
-  claim token is required.
+- Cloud Add Device for this Unit ID on this account, including whether
+  it appears automatically or needs the manual Unit ID fallback.
 - Analog readings on 24 V, and RS485 if a probe is fitted.
 - A deliberate power pull mid-boot, mid-join, and (if ever allowed)
   mid-OTA.
