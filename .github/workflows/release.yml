@@ -73,6 +73,7 @@ jobs:
             exit 1
           fi
           pip install pycryptodome
+          python3 scripts/check-ota-signing-key.py
           TAG_NOTES="$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")"
           export TAG_NOTES
           python3 <<'PYEOF'
