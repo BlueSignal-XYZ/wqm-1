@@ -35,7 +35,8 @@ are kept in the same directory. Under `--ci` those files are also copied to
   socket) are the shipped modules. `unit.py` sets three seams and nothing else:
   the radio's bands, where systemd units get written, and a fake `/proc/cpuinfo`
   Serial so the hotspot is `BlueSignal Setup 47FE` (last 4 of the derived Unit
-  ID). Each scenario checks that SSID.
+  ID). Each scenario checks that SSID, the portal identity API, and the
+  single Copy Cloud link on the setup page.
 - **The network.** The phone, the unit and the router each run in their own
   namespace. All addresses, routes and sockets are real.
 - **The hotspot.** The unit's own dnsmasq runs from the config `netctl`

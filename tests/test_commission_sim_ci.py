@@ -117,6 +117,31 @@ def test_scenarios_cover_pi4_and_zero2w_join_and_recovery():
     assert "hotspot SSID is unique per unit" in src
 
 
+def test_simulator_checks_single_link_handoff_and_identity():
+    """The pre-flash gate also proves the portal handoff, not only the join."""
+    from utils.identity import get_derived_dev_eui, get_derived_id
+
+    commission = _load_commission()
+    assert get_derived_id(commission.SIM_PI_SERIAL) == commission.SIM_UNIT_ID
+    assert get_derived_dev_eui(commission.SIM_PI_SERIAL).hex().upper() == commission.SIM_DEV_EUI
+    assert commission.SIM_CLOUD_LINK == (
+        "https://cloud.bluesignal.xyz/cloud/commissioning/new?register=" + commission.SIM_UNIT_ID
+    )
+    src = (ROOT / "tools" / "sim" / "commission.py").read_text(encoding="utf-8")
+    assert "check_portal_handoff(r)" in src
+    for phrase in (
+        "portal identity is the Pi-serial unit",
+        "portal Cloud link carries the Unit ID",
+        "setup page has one Copy Cloud link and no Copy ID",
+        "Copy Cloud link targets Add Device with this Unit ID",
+        'id="copy-cloud"',
+        'id="copy-id"',
+        "data-copy=",
+        "/api/identity",
+    ):
+        assert phrase in src, phrase
+
+
 def test_simulator_pins_a_per_unit_setup_ssid():
     """The sim unit is BS-WQM1-00004b2d47fe → BlueSignal Setup 47FE."""
     from utils.identity import SETUP_SSID_MAX_LEN, ap_name, get_derived_id

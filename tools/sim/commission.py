@@ -71,7 +71,10 @@ WRONG_PSK = "sim-pass-9999"  # nosec B105 - deliberately wrong, simulated
 # Pi serial the simulated unit reads as /proc/cpuinfo. Derived Unit ID
 # BS-WQM1-00004b2d47fe → setup SSID ``BlueSignal Setup 47FE``.
 SIM_PI_SERIAL = "100000004b2d47fe"
+SIM_UNIT_ID = "BS-WQM1-00004b2d47fe"
+SIM_DEV_EUI = "0018B2004B2D47FE"
 SIM_SETUP_SSID = "BlueSignal Setup 47FE"
+SIM_CLOUD_LINK = f"https://cloud.bluesignal.xyz/cloud/commissioning/new?register={SIM_UNIT_ID}"
 
 
 def api_host() -> str:
@@ -856,6 +859,42 @@ def attempt(
     r.check("page is there to retry", code == 200, str(code))
 
 
+def check_portal_handoff(r: Result) -> None:
+    """The phone page carries this unit's identity and one Copy Cloud link."""
+    code, _, raw = phone_http(f"http://{HOTSPOT}/api/identity")
+    view: dict[str, Any] = {}
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            view = parsed
+    r.check(
+        "portal identity is the Pi-serial unit",
+        code == 200
+        and view.get("device_id") == SIM_UNIT_ID
+        and view.get("dev_eui") == SIM_DEV_EUI
+        and view.get("ap_ssid") == SIM_SETUP_SSID,
+        f"{code} {view}",
+    )
+    r.check(
+        "portal Cloud link carries the Unit ID",
+        view.get("cloud_claim_url") == SIM_CLOUD_LINK,
+        str(view.get("cloud_claim_url")),
+    )
+    code, _, page = phone_http(f"http://{HOTSPOT}/setup/")
+    copy_cloud = page.count('id="copy-cloud"')
+    copy_id = page.count('id="copy-id"')
+    r.check(
+        "setup page has one Copy Cloud link and no Copy ID",
+        code == 200 and copy_cloud == 1 and copy_id == 0,
+        f"{code} copy-cloud={copy_cloud} copy-id={copy_id}",
+    )
+    r.check(
+        "Copy Cloud link targets Add Device with this Unit ID",
+        f'data-copy="{SIM_CLOUD_LINK}"' in page and page.count("data-copy=") == 1,
+        "",
+    )
+
+
 def check_per_unit_ssid(sim: Path, r: Result) -> None:
     """The hotspot must beacon this unit's SSID, not a shared BlueSignal Setup."""
     expected = SIM_SETUP_SSID
@@ -892,6 +931,9 @@ def run(sim: Path, sc: Scenario, host: str) -> Result:
         if not r.check("setup page is listening on the hotspot", ok, detail):
             return r
         check_per_unit_ssid(sim, r)
+        if not r.passed:
+            return r
+        check_portal_handoff(r)
         if not r.passed:
             return r
         attempt(
