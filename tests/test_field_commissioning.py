@@ -766,6 +766,28 @@ class TestDuplicateClaimAndReflash:
         worker.step()
         assert keys == ["issuedkey0123456789ab"]
 
+    def test_register_worker_attaches_key_registered_by_setup_page(self, tmp_path, monkeypatch):
+        # The setup page kicks registration in another process. When that wins,
+        # this worker must still hand the persisted key to CloudClient (once),
+        # or heartbeat/ingest/commands idle while OTA keeps polling.
+        store_http_key("issuedkey0123456789ab")
+        store_register_state({"status": "registered"})
+        keys: list[str] = []
+        calls: list[int] = []
+        monkeypatch.setattr(
+            "app.workers.attempt_register",
+            lambda **_k: calls.append(1) or {"status": "registered"},
+        )
+        worker = DeviceRegisterWorker(
+            lambda: SimpleNamespace(cloud_api_base="https://example.test/app"),
+            config_path=str(tmp_path / "c.yaml"),
+            on_api_key=keys.append,
+        )
+        worker.step()
+        worker.step()
+        assert keys == ["issuedkey0123456789ab"]
+        assert calls == []
+
 
 class TestFactoryResetPath:
     def test_production_firmware_has_no_factory_reset_route(self):

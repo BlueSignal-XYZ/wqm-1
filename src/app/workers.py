@@ -950,6 +950,7 @@ class DeviceRegisterWorker(Worker):
         self._config_path = config_path
         self._on_api_key = on_api_key
         self._joined_provider = joined_provider
+        self._attached_key: str | None = None
         set_config_path(config_path)
 
     def interval_s(self) -> float:
@@ -967,13 +968,31 @@ class DeviceRegisterWorker(Worker):
             return min(wait, float(STOP_BACKOFF_S))
         return max(1.0, min(delay, float(STOP_BACKOFF_S)))
 
+    def _attach_key(self, key: str) -> None:
+        """Hot-attach a key this process has not handed to Cloud yet.
+
+        The setup page kicks registration in its own thread/process. When it
+        wins the race, it persists the key and marks the state registered
+        before this worker runs. Returning early without attaching the key
+        left CloudClient with an empty key: heartbeat, ingest and command
+        polling idled while the separate OTA agent (which reads config.yaml)
+        kept polling, so the dashboard showed Offline on a connected unit.
+        """
+        if not key or self._on_api_key is None or key == self._attached_key:
+            return
+        self._on_api_key(key)
+        self._attached_key = key
+
     def step(self) -> None:
         state = load_register_state()
         status = str(state.get("status") or "pending")
         if status == "conflict":
             return
-        if status == "registered" and load_http_key():
-            return
+        if status == "registered":
+            key = load_http_key()
+            if key:
+                self._attach_key(key)
+                return
         due = float(state.get("next_attempt_unix") or 0)
         if due and time.time() < due:
             return
@@ -985,7 +1004,7 @@ class DeviceRegisterWorker(Worker):
             fw=FIRMWARE_VERSION,
             joined_provider=self._joined_provider,
         )
-        if result.get("status") == "registered" and self._on_api_key:
+        if result.get("status") == "registered":
             key = load_http_key()
             if key:
-                self._on_api_key(key)
+                self._attach_key(key)

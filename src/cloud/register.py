@@ -154,11 +154,14 @@ def _extract_api_key(payload: dict[str, Any] | None) -> str:
 
 
 def _persist_http_key(api_key: str, config_path: str) -> None:
-    store_http_key(api_key)
+    # Write config.yaml first so another process (the main firmware's
+    # DeviceRegisterWorker) cannot see the key file before cloud_enabled/api_key
+    # are set and reload a half-updated config.
     try:
         update_config(config_path, {"api_key": api_key, "cloud_enabled": True})
     except Exception as e:  # noqa: BLE001 — the 0600 file is the source of truth
         logger.warning("HTTP device key stored, but config.yaml was not updated: %s", e)
+    store_http_key(api_key)
 
 
 def _write_state(**fields: Any) -> dict[str, Any]:
