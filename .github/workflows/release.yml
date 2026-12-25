@@ -92,6 +92,14 @@ jobs:
           if Path("MIN_FROM_VERSION").exists():
               min_from = Path("MIN_FROM_VERSION").read_text().strip()
 
+          requires_reboot = False
+          if Path("REQUIRES_REBOOT").exists():
+              value = Path("REQUIRES_REBOOT").read_text().strip().lower()
+              if value in ("1", "true", "yes"):
+                  requires_reboot = True
+              elif value not in ("", "0", "false", "no"):
+                  raise SystemExit(f"REQUIRES_REBOOT must be true/false, got {value!r}")
+
           manifest = {
               "product": "wqm1",
               "version": version,
@@ -102,6 +110,7 @@ jobs:
               "keyId": "ota-2026",
               "createdAt": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "requiresDeps": False,
+              "requiresReboot": requires_reboot,
               "notes": os.environ.get("TAG_NOTES", "").strip(),
           }
           # These exact bytes are what gets signed, stored server-side, and

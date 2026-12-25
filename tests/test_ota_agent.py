@@ -27,6 +27,7 @@ from Crypto.Signature import eddsa
 from ota.agent import (
     COMPILE_NICE,
     COMPILE_TIMEOUT_S,
+    PENDING_REBOOT_PHASE,
     REBOOT_REQUEST_MAX_AGE_S,
     OTAAgent,
     compile_release_bytecode,
@@ -123,10 +124,12 @@ class FakeOpener:
         poll_data: object = None,
         bundle_path: Path | None = None,
         content_length: int | None = None,
+        status_error: Exception | None = None,
     ):
         self.poll_data = poll_data  # None -> 204; dict -> 200; Exception -> raise
         self.bundle_path = bundle_path
         self.content_length = content_length
+        self.status_error = status_error
         self.reports: list[dict] = []
         self.poll_count = 0
         self.on_poll = None
@@ -135,6 +138,8 @@ class FakeOpener:
         url = req.full_url
         if url.endswith("/firmware/status"):
             assert req.get_method() == "POST"
+            if self.status_error is not None:
+                raise self.status_error
             self.reports.append(json.loads(req.data.decode("utf-8")))
             return FakeResponse(200, b'{"success": true}')
         if url.endswith(f"/v2/devices/{DEVICE_ID}/firmware"):
@@ -183,6 +188,35 @@ class FakeClock:
         self.now += seconds
 
 
+class FakeWifi:
+    """A saved NetworkManager profile and station link that tests can drop."""
+
+    def __init__(self) -> None:
+        self.connected = True
+        self.ssid: str | None = "PondHouse"
+        self.ip: str | None = "192.168.1.50"
+        self.profiles: list[dict[str, str]] = [{"name": "PondHouse", "ssid": "PondHouse"}]
+        self.reconnect_calls = 0
+        self.reconnect_ok = True
+        self.on_reconnect = None
+
+    def status(self) -> dict:
+        if not self.connected:
+            return {"ssid": None, "rssi_dbm": None, "ip": None, "state": "down"}
+        return {"ssid": self.ssid, "rssi_dbm": -55, "ip": self.ip, "state": "ok"}
+
+    def saved(self) -> list[dict[str, str]]:
+        return [dict(p) for p in self.profiles]
+
+    def reconnect(self) -> bool:
+        self.reconnect_calls += 1
+        if self.on_reconnect is not None:
+            self.on_reconnect(self)
+        if self.reconnect_ok:
+            self.connected = True
+        return self.reconnect_ok
+
+
 class Env:
     """tmp_path-rooted install: releases/2.0.0 active, empty readings DB."""
 
@@ -211,6 +245,8 @@ class Env:
         self.settings = Settings(db_path=str(self.db_path), api_key="test-api-key")
         self.run_cmd = FakeRunCmd()
         self.clock = FakeClock()
+        self.wifi = FakeWifi()
+        self.relays = MagicMock()
 
     def agent(
         self, opener: FakeOpener, pubkey_path: Path | None = "default", **over: object
@@ -223,6 +259,10 @@ class Env:
             "root": self.root,
             "state_dir": self.state_dir,
             "pubkey_path": self.pubkey if pubkey_path == "default" else pubkey_path,
+            "relays": self.relays,
+            "wifi_status": self.wifi.status,
+            "saved_wifi": self.wifi.saved,
+            "reconnect_wifi": self.wifi.reconnect,
         }
         kwargs.update(over)
         return OTAAgent(self.settings, DEVICE_ID, **kwargs)
@@ -544,6 +584,242 @@ class TestRollback:
         assert env.agent(opener).check_and_apply() == "rolled_back"
         assert env.current_release() == "2.0.0"
         assert "not active" in opener.reports[-1]["error"]
+
+
+# ---------------------------------------------------------------------------
+# Default OTA lifecycle: no host reboot, keep Wi-Fi and verify it
+# ---------------------------------------------------------------------------
+
+
+class TestNoRebootLifecycle:
+    def test_default_success_does_not_reboot_and_keeps_saved_wifi(self, env, tmp_path, monkeypatch):
+        from utils import netctl, wifi_change
+
+        env.insert_reading()
+        before_profiles = env.wifi.saved()
+        before_ssid = env.wifi.ssid
+
+        def forbidden(name):
+            def _call(*_a, **_k):
+                raise AssertionError(f"OTA must not call {name}")
+
+            return _call
+
+        for name in ("start_ap", "stop_ap", "join_network", "forget_saved_wifi"):
+            monkeypatch.setattr(netctl, name, forbidden(f"netctl.{name}"))
+        monkeypatch.setattr(wifi_change, "begin_wifi_setup", forbidden("begin_wifi_setup"))
+        monkeypatch.setattr(
+            wifi_change, "restore_previous_wifi", forbidden("restore_previous_wifi")
+        )
+
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(poll_data=make_target(bundle), bundle_path=bundle)
+        result = env.agent(opener).check_and_apply()
+
+        assert result == "success"
+        assert opener.phases == ["downloading", "verifying", "applying", "self_test", "success"]
+        assert ["systemctl", "reboot"] not in env.run_cmd.calls
+        assert env.wifi.reconnect_calls == 0
+        assert env.relays.all_off.call_count == 0
+        assert env.wifi.saved() == before_profiles
+        assert env.wifi.ssid == before_ssid
+
+    def test_self_test_fails_and_rolls_back_when_saved_wifi_is_lost(self, env, tmp_path):
+        env.insert_reading()
+        env.wifi.connected = False
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(poll_data=make_target(bundle), bundle_path=bundle)
+
+        result = env.agent(opener).check_and_apply()
+
+        assert result == "rolled_back"
+        assert env.current_release() == "2.0.0"
+        assert "Wi-Fi" in opener.reports[-1]["error"]
+
+
+# ---------------------------------------------------------------------------
+# requiresReboot release flag: fail-safe -> reboot -> reconnect -> verify
+# ---------------------------------------------------------------------------
+
+
+class TestRequiresRebootLifecycle:
+    def test_reboot_then_reconnect_and_success(self, env, tmp_path):
+        env.insert_reading()
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+        seen: dict[str, object] = {}
+        real_run = env.run_cmd
+
+        def record_run(argv, **kwargs):
+            if argv == ["systemctl", "reboot"]:
+                seen["state"] = env.read_state()
+                seen["relays_off"] = env.relays.all_off.called
+            return real_run(argv, **kwargs)
+
+        agent = env.agent(opener, run_cmd=record_run)
+        before_profiles = env.wifi.saved()
+
+        result = agent.check_and_apply()
+
+        assert result == PENDING_REBOOT_PHASE
+        assert env.current_release() == "2.1.0"
+        assert opener.phases == ["downloading", "verifying", "applying"]
+        assert seen["relays_off"] is True
+        assert seen["state"]["phase"] == PENDING_REBOOT_PHASE  # type: ignore[index]
+        assert seen["state"]["version"] == "2.1.0"  # type: ignore[index]
+        assert env.relays.all_off.call_count == 1
+        assert env.read_state()["phase"] == PENDING_REBOOT_PHASE
+        assert env.read_state()["previous"].endswith("/releases/2.0.0")
+
+        # Simulate the host reboot: station is down until the saved profile is
+        # brought back up by the post-boot agent.
+        env.wifi.connected = False
+        env.wifi.on_reconnect = lambda wifi: setattr(wifi, "connected", True)
+        restarts_before = [c for c in env.run_cmd.calls if c[:2] == ["systemctl", "restart"]]
+
+        opener2 = FakeOpener(poll_data=None)
+        result2 = env.agent(opener2).recover_incomplete_apply()
+
+        assert result2 == "success"
+        assert env.current_release() == "2.1.0"
+        assert opener2.phases == ["self_test", "success"]
+        assert env.wifi.reconnect_calls == 1
+        assert env.wifi.saved() == before_profiles
+        assert env.read_state()["phase"] == "success"
+        restarts_after = [c for c in env.run_cmd.calls if c[:2] == ["systemctl", "restart"]]
+        assert restarts_after == restarts_before
+        assert [c for c in env.run_cmd.calls if c == ["systemctl", "reboot"]] == [
+            ["systemctl", "reboot"]
+        ]
+
+    def test_check_and_apply_resumes_awaiting_reboot(self, env, tmp_path):
+        env.insert_reading()
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+        assert env.agent(opener).check_and_apply() == PENDING_REBOOT_PHASE
+        env.wifi.connected = False
+        env.wifi.on_reconnect = lambda wifi: setattr(wifi, "connected", True)
+
+        opener2 = FakeOpener(poll_data=None)
+        assert env.agent(opener2).check_and_apply() == "success"
+        assert env.current_release() == "2.1.0"
+        assert opener2.phases == ["self_test", "success"]
+
+    def test_post_boot_failure_rolls_back(self, env, tmp_path):
+        env.insert_reading()
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+        assert env.agent(opener).check_and_apply() == PENDING_REBOOT_PHASE
+        # Remove the reading so the post-boot self-test has no fresh sample.
+        conn = sqlite3.connect(env.db_path)
+        conn.execute("DELETE FROM readings")
+        conn.commit()
+        conn.close()
+        env.wifi.on_reconnect = lambda wifi: setattr(wifi, "connected", True)
+        env.wifi.connected = False
+
+        opener2 = FakeOpener(poll_data=None)
+        result = env.agent(opener2).recover_incomplete_apply()
+
+        assert result == "rolled_back"
+        assert env.current_release() == "2.0.0"
+        assert opener2.reports[-1]["phase"] == "rolled_back"
+        assert "no fresh sensor reading" in opener2.reports[-1]["error"]
+        assert env.read_state()["phase"] == "rolled_back"
+
+    def test_post_boot_failure_report_retries_when_network_returns(self, env, tmp_path):
+        env.insert_reading()
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+        assert env.agent(opener).check_and_apply() == PENDING_REBOOT_PHASE
+        conn = sqlite3.connect(env.db_path)
+        conn.execute("DELETE FROM readings")
+        conn.commit()
+        conn.close()
+
+        # Network is down when the post-boot self-test fails: the rolled_back
+        # report cannot be delivered yet and must be remembered.
+        opener_down = FakeOpener(poll_data=None, status_error=OSError("network down"))
+        assert env.agent(opener_down).recover_incomplete_apply() == "rolled_back"
+        state = env.read_state()
+        assert state["phase"] == "rolled_back"
+        assert state["pendingReport"]["phase"] == "rolled_back"
+        assert env.current_release() == "2.0.0"
+
+        # Network returns: the next recovery/loop flush reports it.
+        opener_up = FakeOpener(poll_data=None)
+        assert env.agent(opener_up).recover_incomplete_apply() is None
+        assert opener_up.reports[-1]["phase"] == "rolled_back"
+        assert "pendingReport" not in env.read_state()
+
+    def test_relay_failsafe_failure_does_not_block_reboot(self, env, tmp_path):
+        env.insert_reading()
+        env.relays.all_off.side_effect = RuntimeError("GPIO busy")
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+
+        assert env.agent(opener).check_and_apply() == PENDING_REBOOT_PHASE
+        assert env.relays.all_off.called
+        assert ["systemctl", "stop", "bluesignal-wqm.service"] in env.run_cmd.calls
+        assert ["systemctl", "reboot"] in env.run_cmd.calls
+
+    def test_requires_reboot_reconnect_never_mutates_wifi_credentials(
+        self, env, tmp_path, monkeypatch
+    ):
+        from utils import netctl, wifi_change
+
+        env.insert_reading()
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": True}),
+            bundle_path=bundle,
+        )
+        assert env.agent(opener).check_and_apply() == PENDING_REBOOT_PHASE
+        before_profiles = env.wifi.saved()
+
+        def forbidden(name):
+            def _call(*_a, **_k):
+                raise AssertionError(f"OTA must not call {name}")
+
+            return _call
+
+        for name in ("start_ap", "stop_ap", "join_network", "forget_saved_wifi"):
+            monkeypatch.setattr(netctl, name, forbidden(f"netctl.{name}"))
+        monkeypatch.setattr(wifi_change, "begin_wifi_setup", forbidden("begin_wifi_setup"))
+        monkeypatch.setattr(
+            wifi_change, "restore_previous_wifi", forbidden("restore_previous_wifi")
+        )
+        env.wifi.connected = False
+        env.wifi.on_reconnect = lambda wifi: setattr(wifi, "connected", True)
+
+        assert env.agent(FakeOpener(poll_data=None)).recover_incomplete_apply() == "success"
+        assert env.wifi.saved() == before_profiles
+        assert env.wifi.reconnect_calls == 1
+
+    def test_requires_reboot_must_be_boolean(self, env, tmp_path):
+        bundle = make_bundle(tmp_path)
+        opener = FakeOpener(
+            poll_data=make_target(bundle, manifest_over={"requiresReboot": "yes"}),
+            bundle_path=bundle,
+        )
+        assert env.agent(opener).check_and_apply() == "verify_failed"
+        assert "requiresReboot" in opener.reports[-1]["error"]
+        assert env.current_release() == "2.0.0"
 
 
 # ---------------------------------------------------------------------------

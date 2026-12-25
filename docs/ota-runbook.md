@@ -23,9 +23,11 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which:
    `/opt/bluesignal/releases/X.Y.Z/`.
 3. Generates `manifest.json`:
    `{product, version, channel, sha256, sizeBytes, minFromVersion, keyId,
-   createdAt, requiresDeps, notes}` — `minFromVersion` comes from an optional
-   repo-root `MIN_FROM_VERSION` file (default `2.0.0`); `notes` comes from the
-   annotated tag message.
+   createdAt, requiresDeps, requiresReboot, notes}` — `minFromVersion` comes
+   from an optional repo-root `MIN_FROM_VERSION` file (default `2.0.0`);
+   `requiresReboot` comes from an optional repo-root `REQUIRES_REBOOT` file
+   (`true`/`1`/`yes`; default `false`) and is only for a release that genuinely
+   needs a host reboot; `notes` comes from the annotated tag message.
 4. Signs the **exact manifest bytes** with Ed25519 using the `OTA_SIGNING_KEY`
    repo secret (`keyId: ota-2026`) and self-verifies the signature.
 5. Attaches `wqm1-firmware-X.Y.Z.tar.gz`, `manifest.json`, `manifest.sig`
@@ -172,10 +174,21 @@ POST /v2/firmware/rollouts/:id/rollback
   `/var/log/bluesignal/ota.log`; last outcome in
   `/var/lib/bluesignal/ota-state.json`.
 
-The self-test requires `bluesignal-wqm.service` active **and** either a fresh
-sensor reading in SQLite or a fresh supervisor liveness beat within
-`ota_self_test_timeout_s` (600 s default). If either fails, the device rolls
-itself back — no cloud involvement needed.
+The self-test requires `bluesignal-wqm.service` active, the existing saved Wi-Fi
+connection still up (NetworkManager profile unchanged and connected with a
+usable IP), **and** either a fresh sensor reading in SQLite or a fresh
+supervisor liveness beat within `ota_self_test_timeout_s` (600 s default). If
+any check fails, the device rolls itself back — no cloud involvement needed.
+Normal package updates restart services but **do not reboot the host** and do
+not change the SSID, password, or setup-hotspot state.
+
+If a signed manifest sets `requiresReboot: true`, the agent instead persists
+`phase: "awaiting_reboot"` (not treated as an interrupted apply), drives the
+relays fail-safe, reboots, reconnects the existing saved Wi-Fi profile, and
+runs the same service/liveness/reading/network check after boot before
+reporting `success`. A post-boot failure rolls back to the previous release;
+if the network is still down, the `rolled_back` report is queued in
+`ota-state.json` and retried until Cloud is reachable.
 
 ## 5. Rollback procedures
 
@@ -200,11 +213,14 @@ version — `minFromVersion` on the old release must allow it (this is why
 it).
 
 **5.3 Automatic on-device rollback:** failed verification never touches the
-running install. A failed self-test flips `/opt/bluesignal/current` back to
-the previous release, restarts services, and reports `rolled_back` (the bad
-release directory is kept for post-mortem). If the agent dies mid-apply, the
-boot-time safety net in the agent detects the interrupted state file and rolls
-back on next start.
+running install. A failed self-test — including a lost Wi-Fi connection — flips
+`/opt/bluesignal/current` back to the previous release, restarts services, and
+reports `rolled_back` (the bad release directory is kept for post-mortem). For
+a `requiresReboot` release, an unhealthy post-boot check rolls back the same
+way; when the network is down, the report is queued and sent when it returns.
+If the agent dies mid-apply, the boot-time safety net in the agent detects the
+interrupted state file and rolls back on next start; `awaiting_reboot` is a
+planned reboot and resumes post-boot verification instead.
 
 **5.4 Manual on-device rollback (break-glass, SSH):**
 
@@ -327,10 +343,12 @@ The design fails safe:
 - **Verification precedes any change.** Signature → manifest → tarball hash, in
   that order. A bundle that fails any of them never touches the running install.
 - **The self-test is the real gate.** After the symlink flips, the device
-  requires `bluesignal-wqm.service` active AND either a fresh sensor reading
-  in SQLite or a fresh supervisor liveness beat within
-  `ota_self_test_timeout_s`. Either failure flips `current` back,
-  restarts, and reports `rolled_back` — no cloud involvement.
+  requires `bluesignal-wqm.service` active, the existing saved Wi-Fi
+  connection still up, AND either a fresh sensor reading in SQLite or a fresh
+  supervisor liveness beat within `ota_self_test_timeout_s`. Any failure flips
+  `current` back, restarts, and reports `rolled_back` — no cloud involvement.
+  A normal package update does not reboot the host; only a `requiresReboot`
+  manifest takes the reboot path.
 
 So a bad *release* is well handled. What is untested is the *agent* — the thing
 that performs those steps. Do not read "the design is safe" as "the first run is

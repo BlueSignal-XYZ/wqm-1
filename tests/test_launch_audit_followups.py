@@ -234,6 +234,7 @@ class TestOtaLiveness:
             sleep=lambda s: None,
         )
         agent._service_active = lambda: True  # type: ignore[method-assign]
+        agent._network_ready = lambda: True  # type: ignore[method-assign]
         agent._apply_time_iso = "2000-01-01T00:00:00Z"
         (tmp_path / "alive").touch()
         assert agent._self_test() == (True, None)
