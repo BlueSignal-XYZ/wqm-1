@@ -10,7 +10,7 @@ These are the Captain's levers. An agent documents them and stops.
 
 There is **no single fleet-wide switch today.** The hold is made of these levers, each already in the code:
 
-1. **Do not target.** A unit polls for a target; with no target it gets 204 and does nothing (`ota-runbook.md` §3). Holding means: no `POST /v2/devices/:id/firmware/target`.
+1. **Do not target.** A unit polls for a target; with no target it gets 204 and does nothing (`ota-runbook.md` §3). Holding means: no `POST /v2/devices/:id/firmware/target`, and no staged rollout through Cloud → Firmware → Rollouts.
 2. **Clear a target** that was set by mistake (§5.1). That unit does nothing on its next poll.
 3. **Yank a release** fleet-wide: `yanked: true` on `firmware_releases/{X_Y_Z}` (§5.2). A yanked release is never served, even to units still targeted at it.
 4. **Turn the agent off on a unit:** `ota_enabled: false` in `/etc/bluesignal/config.yaml` (hot-reloaded; §9). The agent stops polling. The cloud remote-config schema does not carry this key today, so it is set on the unit, over SSH or at the bench.
