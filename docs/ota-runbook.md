@@ -65,7 +65,20 @@ curl -X POST "$API_BASE/v2/firmware/releases" \
 workflow run: `{"manifest": "<exact signed string>", "signature": "<base64>",
 "storagePath": "firmware/wqm1/X.Y.Z/wqm1-firmware-X.Y.Z.tar.gz"}`.
 
-## 3. Targeting a device
+## 3. Targeting a device and staged rollouts
+
+Both admin paths write the same `devices/{id}/otaTarget` string the agent
+already polls (`GET /v2/devices/{id}/firmware` in `src/ota/agent.py`); no
+device-side change is needed. Both refuse the protected live field unit
+`BS-WQM1-0000a92e4e7d`: the per-device target route returns 409, and a
+site/device rollout scope that includes it is rejected (400); fleet scope
+excludes it along with unowned, factory/unclaimed and decommissioned records.
+
+**Hold rule:** no over-the-air release reaches a field unit until a board passes
+the bench test (§10.2) and the Captain approves it. Agents never publish,
+target or yank a release; those are the Captain's actions.
+
+### 3.1 Per-device target
 
 Master first, always — the site master is the canary. Assign one device,
 watch it soak, then do the rest.
@@ -92,6 +105,57 @@ device command — the firmware touches the same file):
 sudo touch /var/lib/bluesignal/ota-check-now
 ```
 
+### 3.2 Staged rollouts (Cloud → Firmware → Rollouts)
+
+Cloud now has **Firmware → Rollouts** (marketplace
+`functions/v2/firmwareRollouts.js` and the every-5-minute sweep
+`functions/scheduled/firmwareRollouts.js`). Starting a rollout snapshots the
+scoped devices into per-site groups; it does not target anything immediately —
+the next sweep assigns the first master(s).
+
+- **Scope**: `fleet`, `site` (one or more site ids), or `device` (one or more
+  device ids; non-fleet scopes cap `scope.ids` at 200). The target release must
+  be registered and not yanked.
+- **Caps**: `batchSize` 1–50 (default 1), `soakMinutes` 0–10080 (default 30),
+  `maxFailPct` 0–100 (default 25).
+- **Master first**: each site's master gets `otaTarget` first. No slave is
+  targeted until the master reports `success`, the soak window has elapsed,
+  and the master has a fresh sensor reading or heartbeat after that success.
+- **Slave batches**: slaves are targeted in batches of `batchSize`. The next
+  batch starts only when every device in the current batch succeeded and
+  soaked. A device already on the target version counts as done and is not
+  re-targeted.
+- **Failure handling**: a master failure fails that site; a slave failure
+  stops that site and cancels other assigned targets in that site (`failed`,
+  `rolled_back` and `verify_failed` count as failures). If `failed / total`
+  exceeds `maxFailPct`, the whole rollout auto-halts
+  (`haltReason: "failure_rate"`) and clears unstarted targets. If the target
+  release is yanked or missing mid-rollout, the sweep halts the rollout
+  (`haltReason: "release_yanked"` or `"release_missing"`) and clears assigned
+  targets.
+- **Controls**: **Pause** stops new assignments (devices already updating
+  finish or roll themselves back); **Resume** continues on the next sweep;
+  **Rollback** re-targets devices that succeeded to the prior version only when
+  that prior release is still registered and not yanked, and clears
+  in-flight/assigned targets. Devices whose prior release is unavailable are
+  listed in `rollbackSummary.unresolved` and left with no target.
+- **Audit/state**: RTDB `firmware_rollouts/{id}` is server-only;
+  `device_events` gets `rollout_started`, `rollout_paused`,
+  `rollout_resumed`, `rollout_halted`, `rollout_completed`,
+  `rollout_rolled_back`, plus the per-device `ota_*` events.
+
+API equivalents (admin bearer token):
+
+```bash
+GET  /v2/firmware/rollouts
+POST /v2/firmware/rollouts
+  {"targetVersion":"X.Y.Z","scope":{"type":"site","ids":["<siteId>"]},
+   "caps":{"batchSize":1,"soakMinutes":30,"maxFailPct":25}}
+POST /v2/firmware/rollouts/:id/pause
+POST /v2/firmware/rollouts/:id/resume
+POST /v2/firmware/rollouts/:id/rollback
+```
+
 ## 4. Watching an update
 
 - **RTDB `devices/{id}/otaStatus`** — `{phase, version, error?, updatedAt}`.
@@ -116,14 +180,24 @@ itself back — no cloud involvement needed.
 ## 5. Rollback procedures
 
 **5.1 Stop a rollout (device hasn't applied yet):** clear the target (see
-§3). A yanked/cleared target returns 204 on the next poll and nothing happens.
+§3), or use **Pause** / **Rollback** under Cloud → Firmware → Rollouts
+(`POST /v2/firmware/rollouts/:id/pause|rollback`). Pause stops new assignments;
+devices already updating finish or roll themselves back. Rollback stops the
+rollout and, for devices that succeeded under it, sets `otaTarget` back to the
+prior version only when that prior release is still registered and not yanked;
+in-flight/assigned targets are cleared, and devices whose prior release is
+unavailable are listed in `rollbackSummary.unresolved` and left with no target.
+A yanked/cleared target returns 204 on the next poll and nothing happens.
 
 **5.2 Yank a bad release (fleet-wide):** set `yanked: true` on
 `firmware_releases/{X_Y_Z}` (RTDB, version key uses `_` for `.`). Yanked
-releases are never served, even to devices still targeted at them. Then
-re-target affected devices at the last good version — `minFromVersion` on the
-old release must allow it (this is why `minFromVersion` should only be raised
-when an actual security floor demands it).
+releases are never served, even to devices still targeted at them. An active
+rollout whose release is yanked or missing is auto-halted by the five-minute
+sweep (`haltReason: "release_yanked"` or `"release_missing"`), which also
+clears assigned targets. Then re-target affected devices at the last good
+version — `minFromVersion` on the old release must allow it (this is why
+`minFromVersion` should only be raised when an actual security floor demands
+it).
 
 **5.3 Automatic on-device rollback:** failed verification never touches the
 running install. A failed self-test flips `/opt/bluesignal/current` back to
