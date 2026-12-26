@@ -17,9 +17,17 @@ Device-side over-the-air firmware updates:
    services. Compile is niced, bounded, and must not fail the apply or run
    during rollback — the running Service Window stays on the previous
    ``current`` until the flip.
-5. Self-test: main service active AND a fresh sensor reading lands in SQLite
-   within ``ota_self_test_timeout_s`` — otherwise flip the symlink back to the
-   previous release and report ``rolled_back``.
+5. Self-test: main service active, the existing saved Wi-Fi connection is
+   still up, AND a fresh sensor reading lands in SQLite (or the supervisor has
+   beaten its liveness file) within ``ota_self_test_timeout_s`` — otherwise
+   flip the symlink back to the previous release and report ``rolled_back``.
+   Normal package updates never reboot the host.
+6. ``requiresReboot`` in the signed manifest (default false) is only for a
+   release that genuinely needs a host reboot: drive relays fail-safe, persist
+   an awaiting-reboot state (so boot does not treat it as an interrupted
+   apply), reboot, reconnect the existing saved Wi-Fi profile, and run the
+   same post-boot health/network check before reporting ``success`` (or roll
+   back on failure).
 
 Every phase transition is reported to
 ``POST {cloud_api_base}/v2/devices/{id}/firmware/status``.
@@ -44,6 +52,7 @@ import sys
 import tarfile
 import time
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +60,8 @@ from typing import Any
 from Crypto.PublicKey import ECC
 from Crypto.Signature import eddsa
 
+from app.reboot import relays_failsafe
+from utils import netctl, netinfo
 from utils.atomic import atomic_write_text
 from utils.config import FIRMWARE_VERSION, Settings
 
@@ -62,6 +73,15 @@ DEFAULT_STATE_DIR = Path("/var/lib/bluesignal")
 CHECK_NOW_FLAG = "ota-check-now"
 STATE_FILE = "ota-state.json"
 DOWNLOAD_DIR = "ota-download"
+# Persisted between reboot and post-boot verification. Deliberately NOT in
+# _INCOMPLETE_PHASES: a boot that finds this state is a planned reboot, not
+# an interrupted apply, so recover_incomplete_apply() resumes it instead of
+# rolling back blindly.
+PENDING_REBOOT_PHASE = "awaiting_reboot"
+# Retry cadence for a terminal report that could not reach Cloud because the
+# network was still down after boot.
+REPORT_RETRY_S = 30
+RECONNECT_RETRY_S = 60
 
 # Written by the firmware on a Service Window reboot request (see
 # app.reboot.REBOOT_REQUEST_FLAG — same file). Rebooting the host needs root,
@@ -234,6 +254,10 @@ class OTAAgent:
         state_dir: Path = DEFAULT_STATE_DIR,
         pubkey_path: Path | None = None,
         wall_clock: Any = time.time,
+        relays: Any = None,
+        wifi_status: Callable[[], dict[str, Any]] | None = None,
+        saved_wifi: Callable[[], list[dict[str, str]]] | None = None,
+        reconnect_wifi: Callable[[], bool] | None = None,
     ) -> None:
         self._settings = settings
         self._device_id = device_id
@@ -248,6 +272,15 @@ class OTAAgent:
         self._state_dir = Path(state_dir)
         self._pubkey_path = Path(pubkey_path) if pubkey_path else None
         self._apply_time_iso: str | None = None
+        # Relay object for the requiresReboot fail-safe. Production leaves this
+        # None and opens the HAT GPIO only when a reboot is actually required.
+        self._relays = relays
+        # Read-only Wi-Fi facts + an existing-saved-profile reconnect helper.
+        # Injected by tests; defaults are the real NetworkManager helpers.
+        self._wifi_status = wifi_status or netinfo.wifi_status
+        self._saved_wifi = saved_wifi or netctl.saved_wifi
+        self._reconnect_wifi = reconnect_wifi or self._default_reconnect_wifi
+        self._expected_wifi: dict[str, Any] | None = None
 
     # -- paths --------------------------------------------------------------
 
@@ -270,6 +303,138 @@ class OTAAgent:
     @property
     def _reboot_flag(self) -> Path:
         return self._state_dir / REBOOT_FLAG
+
+    # -- Wi-Fi / network verification ----------------------------------------
+
+    def _snapshot_wifi(self) -> dict[str, Any]:
+        """Record the saved profiles and connected SSID before an update.
+
+        Names/SSIDs only — never a passphrase. Used to prove the update left
+        the existing NetworkManager configuration and connection alone.
+        """
+        try:
+            profiles = self._saved_wifi() or []
+        except Exception as e:  # noqa: BLE001 — a network read cannot abort OTA
+            logger.warning("Could not read saved Wi-Fi profiles: %s", e)
+            profiles = []
+        clean = sorted(
+            [
+                {"name": str(p.get("name") or ""), "ssid": str(p.get("ssid") or "")}
+                for p in profiles
+                if isinstance(p, dict)
+            ],
+            key=lambda p: (p["ssid"], p["name"]),
+        )
+        try:
+            status = self._wifi_status()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not read Wi-Fi status: %s", e)
+            status = {}
+        ssid = status.get("ssid") if isinstance(status, dict) else None
+        return {"profiles": clean, "ssid": ssid or None}
+
+    def _network_ready(self) -> bool:
+        """True when NetworkManager still has the saved Wi-Fi connection up.
+
+        Read-only: this checks the status/profile facts and never changes the
+        SSID, password, or setup hotspot state.
+        """
+        try:
+            status = self._wifi_status()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not read Wi-Fi status: %s", e)
+            return False
+        if not isinstance(status, dict) or status.get("state") == "down":
+            return False
+        ip = status.get("ip")
+        if not isinstance(ip, str) or not ip.strip():
+            return False
+        try:
+            profiles = self._saved_wifi() or []
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not read saved Wi-Fi profiles: %s", e)
+            return False
+        clean = sorted(
+            [
+                {"name": str(p.get("name") or ""), "ssid": str(p.get("ssid") or "")}
+                for p in profiles
+                if isinstance(p, dict)
+            ],
+            key=lambda p: (p["ssid"], p["name"]),
+        )
+        expected = self._expected_wifi
+        if expected is not None:
+            if clean != expected.get("profiles", []):
+                return False
+            expected_ssid = expected.get("ssid")
+            if expected_ssid and status.get("ssid") != expected_ssid:
+                return False
+        if clean:
+            ssid = status.get("ssid")
+            if not isinstance(ssid, str) or ssid not in {p["ssid"] for p in clean}:
+                return False
+        return True
+
+    def _default_reconnect_wifi(self) -> bool:
+        """Bring an existing saved profile up. Never creates/edits a profile,
+        never reads a password, and never raises the setup hotspot."""
+        try:
+            profiles = netctl._list_saved_wifi()
+        except Exception:
+            logger.exception("Could not list saved Wi-Fi profiles")
+            return False
+        if not profiles:
+            return False
+        expected_ssid = (self._expected_wifi or {}).get("ssid")
+        if expected_ssid:
+            profiles = sorted(
+                profiles,
+                key=lambda p: 0 if p.get("ssid") == expected_ssid else 1,
+            )
+        try:
+            joined, _last_error = netctl._retry_profiles(
+                profiles,
+                netctl.DEFAULT_WIFI_IFACE,
+                self._sleep,
+                self._clock,
+                netctl.RETRY_STATION_WAIT_S,
+            )
+        except Exception:
+            logger.exception("Reconnect to saved Wi-Fi failed")
+            return False
+        return joined is not None
+
+    # -- relay fail-safe -----------------------------------------------------
+
+    def _fail_safe_relays(self) -> bool:
+        """Drive every relay coil off before a host reboot.
+
+        The root agent can drive the HAT GPIO directly. If the running firmware
+        already owns the lgpio lines, stop the firmware service instead: its
+        shutdown hook calls ``all_off`` and releases the lines. A failure is
+        logged but never blocks the reboot — GPIO reverts to inputs across a
+        host reboot anyway (the same rule as app.reboot.request_host_reboot).
+        """
+        relays = self._relays
+        if relays is None:
+            try:
+                from control.relay import RelayController
+
+                relays = RelayController()
+                self._relays = relays
+            except Exception as e:  # noqa: BLE001 — GPIO may be owned by firmware
+                logger.warning("Could not open relay GPIO directly for OTA reboot: %s", e)
+        if relays is not None and relays_failsafe(relays):
+            return True
+        try:
+            result = self._run_cmd(["systemctl", "stop", MAIN_SERVICE])
+            ok = getattr(result, "returncode", 1) == 0
+        except Exception as e:  # noqa: BLE001
+            logger.error("Could not stop %s for relay fail-safe: %s", MAIN_SERVICE, e)
+            ok = False
+        if not ok:
+            logger.error("Relays could not be driven fail-safe before OTA reboot")
+        return ok
 
     # -- host reboot ---------------------------------------------------------
 
@@ -393,17 +558,19 @@ class OTAAgent:
             return None
         return payload.get("data")
 
-    def _report(self, phase: str, version: str, error: str | None = None) -> None:
+    def _report(self, phase: str, version: str, error: str | None = None) -> bool:
         """POST a status transition. Never raises — reporting must not be able
-        to break the update itself."""
+        to break the update itself. True when Cloud accepted the report."""
         url = f"{self._settings.cloud_api_base}/v2/devices/{self._device_id}/firmware/status"
         body: dict[str, Any] = {"phase": phase, "version": version}
         if error:
             body["error"] = error[:300]
         try:
             self._request("POST", url, body)
+            return True
         except Exception as e:
             logger.warning("OTA status report (%s %s) failed: %s", phase, version, e)
+            return False
 
     # -- download ------------------------------------------------------------
 
@@ -489,6 +656,8 @@ class OTAAgent:
                 f"manifest version {manifest.get('version')!r} "
                 f"!= target version {data.get('version')!r}"
             )
+        if not isinstance(manifest.get("requiresReboot", False), bool):
+            raise VerifyError("manifest requiresReboot must be a boolean")
 
         # (3) Bundle hash pinned by the (signed) manifest.
         digest = sha256_file(bundle)
@@ -589,16 +758,57 @@ class OTAAgent:
         logger.error("OTA %s failed self-test, rolling back: %s", version, reason)
         self._flip_current(Path(previous))
         self._restart_services()
-        self._write_state(
-            {
+        state: dict[str, Any] = {
+            "phase": "rolled_back",
+            "version": version,
+            "previous": previous,
+            "reason": reason,
+            "at": _utc_now_iso(),
+        }
+        self._write_state(state)
+        if not self._report("rolled_back", version, reason):
+            state["pendingReport"] = {
                 "phase": "rolled_back",
                 "version": version,
-                "previous": previous,
-                "reason": reason,
-                "at": _utc_now_iso(),
+                "error": reason,
             }
-        )
-        self._report("rolled_back", version, reason)
+            self._write_state(state)
+
+    def _fail_without_previous(self, version: str, message: str) -> None:
+        logger.critical("OTA %s: %s", version, message)
+        state: dict[str, Any] = {
+            "phase": "failed",
+            "version": version,
+            "reason": message,
+            "at": _utc_now_iso(),
+        }
+        self._write_state(state)
+        if not self._report("failed", version, message):
+            state["pendingReport"] = {
+                "phase": "failed",
+                "version": version,
+                "error": message,
+            }
+            self._write_state(state)
+
+    def _flush_pending_report(self) -> bool:
+        """Retry a terminal report that failed when the network was down."""
+        state = self._read_state()
+        if not isinstance(state, dict):
+            return True
+        pending = state.get("pendingReport")
+        if not isinstance(pending, dict):
+            return True
+        phase = str(pending.get("phase") or "")
+        version = str(pending.get("version") or "")
+        if not phase or not version:
+            return True
+        error = pending.get("error")
+        if not self._report(phase, version, str(error) if error else None):
+            return False
+        state.pop("pendingReport", None)
+        self._write_state(state)
+        return True
 
     # -- self-test -----------------------------------------------------------
 
@@ -649,7 +859,8 @@ class OTAAgent:
 
     def _self_test(self) -> tuple[bool, str | None]:
         """Within the timeout: main service active AND (one fresh reading OR a
-        fresh supervisor liveness beat)."""
+        fresh supervisor liveness beat) AND the saved Wi-Fi connection still
+        up. Read-only on the network; no reconnect and no hotspot change."""
         since = self._apply_time_iso or _utc_now_iso()
         deadline = self._clock() + self._settings.ota_self_test_timeout_s
         reason = "self-test timed out"
@@ -658,6 +869,36 @@ class OTAAgent:
                 reason = f"{MAIN_SERVICE} not active"
             elif not (self._has_fresh_reading(since) or self._has_fresh_liveness(since)):
                 reason = "no fresh sensor reading or liveness beat since apply"
+            elif not self._network_ready():
+                reason = "saved Wi-Fi connection was not preserved"
+            else:
+                return True, None
+            if self._clock() >= deadline:
+                return False, reason
+            self._sleep(SELF_TEST_POLL_S)
+
+    def _post_boot_test(self) -> tuple[bool, str | None]:
+        """After a requiresReboot update: reconnect the existing saved Wi-Fi
+        profile (never a new one, never the setup hotspot) and verify main
+        service + liveness/fresh reading + network within the self-test window."""
+        since = self._apply_time_iso or _utc_now_iso()
+        deadline = self._clock() + self._settings.ota_self_test_timeout_s
+        reason = "post-reboot self-test timed out"
+        next_reconnect = self._clock()
+        while True:
+            if not self._service_active():
+                reason = f"{MAIN_SERVICE} not active"
+            elif not (self._has_fresh_reading(since) or self._has_fresh_liveness(since)):
+                reason = "no fresh sensor reading or liveness beat since apply"
+            elif not self._network_ready():
+                reason = "saved Wi-Fi connection did not return after reboot"
+                if self._clock() >= next_reconnect:
+                    next_reconnect = self._clock() + RECONNECT_RETRY_S
+                    try:
+                        if self._reconnect_wifi() and self._network_ready():
+                            return True, None
+                    except Exception:  # noqa: BLE001
+                        logger.exception("Reconnect to saved Wi-Fi failed")
             else:
                 return True, None
             if self._clock() >= deadline:
@@ -680,14 +921,111 @@ class OTAAgent:
             logger.info("Pruning old release %s", entry)
             shutil.rmtree(entry, ignore_errors=True)
 
+    # -- success / reboot lifecycle -------------------------------------------
+
+    def _finish_success(self, version: str, previous: str | None) -> None:
+        logger.info("OTA %s applied and self-tested OK", version)
+        self._report("success", version)
+        self._write_state({"phase": "success", "version": version, "appliedAt": _utc_now_iso()})
+        protect = {version}
+        if previous:
+            protect.add(Path(previous).name)
+        self._prune_releases(protect)
+
+    def _begin_reboot_update(self, version: str, previous: str | None) -> str:
+        """Persist awaiting_reboot, drive relays safe, and reboot the host."""
+        state = {
+            "phase": PENDING_REBOOT_PHASE,
+            "version": version,
+            "previous": previous,
+            "startedAt": self._apply_time_iso or _utc_now_iso(),
+            "requiresReboot": True,
+            "wifi": self._expected_wifi,
+        }
+        self._write_state(state)
+        safe = self._fail_safe_relays()
+        logger.warning(
+            "OTA %s requires a host reboot (relays safe: %s); keeping current -> %s",
+            version,
+            safe,
+            version,
+        )
+        try:
+            self.reboot_host()
+        except Exception as e:  # noqa: BLE001 — reboot failure must roll back
+            reason = f"reboot failed: {e}"
+            logger.error("OTA %s %s", version, reason)
+            if previous:
+                self._rollback(previous, version, reason)
+                return "rolled_back"
+            self._fail_without_previous(version, reason)
+            return "failed"
+        return PENDING_REBOOT_PHASE
+
+    def _finish_rebooted_update(self, state: dict[str, Any]) -> str:
+        """Resume a requiresReboot update on the first boot after the reboot."""
+        version = str(state.get("version") or "")
+        previous = state.get("previous")
+        current_name = None
+        if self._current_link.is_symlink() or self._current_link.exists():
+            current_name = Path(os.path.realpath(self._current_link)).name
+        if not version or current_name != version:
+            mismatch = (
+                f"current release {current_name or 'missing'} does not match "
+                f"{version or 'unknown'} after reboot"
+            )
+            if previous:
+                self._rollback(str(previous), version or "0.0.0", mismatch)
+                return "rolled_back"
+            self._fail_without_previous(version or "0.0.0", mismatch)
+            return "failed"
+        self._apply_time_iso = str(state.get("startedAt") or _utc_now_iso())
+        wifi = state.get("wifi")
+        self._expected_wifi = wifi if isinstance(wifi, dict) else self._snapshot_wifi()
+        self._write_state(
+            {
+                "phase": "self_test",
+                "version": version,
+                "previous": previous,
+                "startedAt": self._apply_time_iso,
+            }
+        )
+        self._report("self_test", version)
+        ok, reason = self._post_boot_test()
+        if ok:
+            self._finish_success(version, str(previous) if previous else None)
+            return "success"
+        message = reason or "post-reboot self-test failed"
+        if not previous:
+            self._fail_without_previous(
+                version,
+                f"post-reboot self-test failed and no previous release to roll back to: {message}",
+            )
+            return "failed"
+        self._rollback(str(previous), version, message)
+        return "rolled_back"
+
     # -- boot-time safety net --------------------------------------------------
 
     def recover_incomplete_apply(self) -> str | None:
-        """If a previous agent run died mid-apply (state file stuck in
-        applying/self_test), treat the update as failed: roll back when
-        ``current`` still points at the recorded new version."""
+        """Recover after an agent restart.
+
+        A planned ``awaiting_reboot`` state resumes the post-boot verification
+        instead of being mistaken for an interrupted apply. A state stuck in
+        applying/self_test is treated as interrupted: roll back when
+        ``current`` still points at the recorded new version.
+        """
         state = self._read_state()
-        if not state or state.get("phase") not in _INCOMPLETE_PHASES:
+        if not state:
+            return None
+        if state.get("pendingReport"):
+            self._flush_pending_report()
+            state = self._read_state() or state
+            if not state:
+                return None
+        if state.get("phase") == PENDING_REBOOT_PHASE:
+            return self._finish_rebooted_update(state)
+        if state.get("phase") not in _INCOMPLETE_PHASES:
             return None
 
         version = state.get("version") or "0.0.0"
@@ -703,10 +1041,7 @@ class OTAAgent:
             self._rollback(previous, version, reason)
             return "rolled_back"
 
-        self._write_state(
-            {"phase": "failed", "version": version, "reason": reason, "at": _utc_now_iso()}
-        )
-        self._report("failed", version, reason)
+        self._fail_without_previous(version, reason)
         return "failed"
 
     # -- main cycle ------------------------------------------------------------
@@ -714,6 +1049,13 @@ class OTAAgent:
     def check_and_apply(self) -> str:
         """One full poll->verify->apply->self-test cycle. Returns the terminal
         phase string for logging/tests. Never raises."""
+        state = self._read_state()
+        if isinstance(state, dict):
+            if state.get("pendingReport"):
+                self._flush_pending_report()
+                state = self._read_state() or state
+            if state.get("phase") == PENDING_REBOOT_PHASE:
+                return self._finish_rebooted_update(state)
         try:
             data = self._poll()
         except Exception as e:
@@ -756,6 +1098,9 @@ class OTAAgent:
             self._cleanup_download(bundle)
             return "failed"
 
+        # Snapshot the existing saved Wi-Fi connection BEFORE restarting any
+        # service so the self-test can prove it was preserved untouched.
+        self._expected_wifi = self._snapshot_wifi()
         try:
             self._report("applying", version)
             previous = self._apply(version, bundle)
@@ -766,6 +1111,9 @@ class OTAAgent:
             return "failed"
         finally:
             self._cleanup_download(bundle)
+
+        if manifest.get("requiresReboot") is True:
+            return self._begin_reboot_update(version, previous)
 
         self._write_state(
             {
@@ -779,21 +1127,13 @@ class OTAAgent:
         ok, reason = self._self_test()
 
         if ok:
-            logger.info("OTA %s applied and self-tested OK", version)
-            self._report("success", version)
-            self._write_state({"phase": "success", "version": version, "appliedAt": _utc_now_iso()})
-            protect = {version}
-            if previous:
-                protect.add(Path(previous).name)
-            self._prune_releases(protect)
+            self._finish_success(version, previous)
             return "success"
 
         if not previous:
-            message = f"self-test failed and no previous release to roll back to: {reason}"
-            logger.critical("OTA %s: %s", version, message)
-            self._report("failed", version, message)
-            self._write_state(
-                {"phase": "failed", "version": version, "reason": message, "at": _utc_now_iso()}
+            self._fail_without_previous(
+                version,
+                f"self-test failed and no previous release to roll back to: {reason}",
             )
             return "failed"
 
@@ -810,15 +1150,35 @@ class OTAAgent:
 
         Both flags are only read between cycles, never during one: a reboot
         must not land in the middle of an apply."""
+        recovered: str | None = None
         with contextlib.suppress(Exception):
-            self.recover_incomplete_apply()
+            recovered = self.recover_incomplete_apply()
+        with contextlib.suppress(Exception):
+            self._flush_pending_report()
+        next_report_retry = self._clock() + REPORT_RETRY_S
+        # A recovered post-boot update (success or rollback) waits one normal
+        # poll interval before checking for another target, so a failed reboot
+        # update cannot immediately re-apply the same bad release before the
+        # Cloud rollout/report catches up.
+        skip_first_poll = recovered in ("success", "rolled_back", "failed")
 
         while not stop_event.is_set():
-            try:
-                result = self.check_and_apply()
-                logger.debug("OTA cycle: %s", result)
-            except Exception:  # pragma: no cover — check_and_apply never raises
-                logger.exception("OTA cycle crashed")
+            result = ""
+            if skip_first_poll:
+                skip_first_poll = False
+            else:
+                try:
+                    result = self.check_and_apply()
+                    logger.debug("OTA cycle: %s", result)
+                except Exception:  # pragma: no cover — check_and_apply never raises
+                    logger.exception("OTA cycle crashed")
+            if result == PENDING_REBOOT_PHASE:
+                return  # host is going down for the OTA reboot
+
+            if self._clock() >= next_report_retry:
+                with contextlib.suppress(Exception):
+                    self._flush_pending_report()
+                next_report_retry = self._clock() + REPORT_RETRY_S
 
             # nosec B311 — poll-interval jitter to de-synchronise fleet check-ins;
             # nothing security-relevant derives from this randomness.
@@ -827,6 +1187,10 @@ class OTAAgent:
             while not stop_event.is_set() and self._clock() < deadline:
                 if self.poll_reboot_request():
                     return  # host is going down; don't order a second one
+                if self._clock() >= next_report_retry:
+                    with contextlib.suppress(Exception):
+                        self._flush_pending_report()
+                    next_report_retry = self._clock() + REPORT_RETRY_S
                 if self._check_now_flag.exists():
                     with contextlib.suppress(OSError):
                         self._check_now_flag.unlink()
