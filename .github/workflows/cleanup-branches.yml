@@ -1,7 +1,6 @@
 # Deletes finished branches so master is the only long-lived one.
 # Ported from the marketplace repo's cleanup-session-branches.yml (2026-10-08):
-# branch deletes are refused from a Claude Code session, so the repo prunes
-# itself. A branch is deleted only when:
+# the repo prunes itself. A branch is deleted only when:
 #   - its head commit is already reachable from master, or
 #   - one of its PRs was merged (a squash leaves the head unreachable), or
 #   - all its PRs have been closed unmerged for 2+ days, or
