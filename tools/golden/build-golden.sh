@@ -231,6 +231,8 @@ chroot "$R" dpkg -s dnsmasq >/dev/null
 [ "$(readlink -f "$R/etc/systemd/system/dnsmasq.service")" = "/dev/null" ]
 [ -f "$R/etc/systemd/system/wqm1-setup-hostapd.service" ]
 [ -f "$R/etc/systemd/system/wqm1-setup-dnsmasq.service" ]
+# Site Wi-Fi with power save off: brcmfmac stalls the link with it on.
+grep -qx 'wifi.powersave = 2' "$R/etc/NetworkManager/conf.d/wqm1-wifi-powersave.conf"
 # setup.sh used to install the unit into /etc and not into the release
 # tree. netctl looks beside the release first; without this file the
 # setup AP never starts. /opt/bluesignal/current is an absolute symlink

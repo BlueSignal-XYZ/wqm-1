@@ -545,6 +545,10 @@ sudo chmod 440 /etc/sudoers.d/bluesignal-status
 sudo visudo -cf /etc/sudoers.d/bluesignal-status > /dev/null || sudo rm -f /etc/sudoers.d/bluesignal-status
 sudo mkdir -p /etc/systemd/journald.conf.d /var/log/journal
 sudo cp "$SCRIPT_DIR/systemd/journald.conf.d/wqm1.conf" /etc/systemd/journald.conf.d/wqm1.conf
+# Wi-Fi power save off on the site network (brcmfmac drops the link with it
+# on). NetworkManager reads conf.d at start; the golden image boots with it.
+sudo install -D -m 644 "$SCRIPT_DIR/config/NetworkManager/conf.d/wqm1-wifi-powersave.conf" \
+    /etc/NetworkManager/conf.d/wqm1-wifi-powersave.conf
 sudo systemctl try-restart systemd-journald 2>/dev/null || true
 # Captive DNS is not an NM shared-mode drop-in. start_ap writes
 # /run/wqm1/dnsmasq-ap.conf (wildcard, DHCP 192.168.4.10-254, option 114)
